@@ -77,8 +77,9 @@ its file under `docs/framegen/experiments/` before the work is done, with a one-
 - `dm/gfx/nvn/nvn_mtl.m`: the display link and the present path (`g_fg_owe`, `hold_ticks`,
   `mtl_link_rate`).
 - `dm/gfx/tests/t_framegen.m`: the GPU test.
-- **The ML lab is a separate private repo, never this one.** Captured frames, the eval set, training
-  code, checkpoints and weights trained on game frames live there. WHY: every captured frame is
+- **The ML lab is Nakawari, a separate local-only repo at `~/Developer/nakawari`, never this one.**
+  Captured frames, the eval set, training code, checkpoints and weights trained on game frames live
+  there; results are still recorded here, in `docs/framegen/`. WHY: every captured frame is
   extracted from a game, and upstream forbids committing anything extracted from one.
 
 ## Commands
