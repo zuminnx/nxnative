@@ -7,7 +7,16 @@
 #pragma once
 #import <GameController/GameController.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include "dm_input.h"
+
+// DM_PAD_SWAP_AB=1: the game's A and B trade places after the mapping below, so a pad mapped by position confirms with its bottom button (Cross, Xbox A) and
+// cancels with its right one (Circle, Xbox B), as many emulators do; a Nintendo pad then confirms with B. Read once per file that includes this header.
+static inline int dm_pad_swap_ab(void) {
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("DM_PAD_SWAP_AB"); v = e && atoi(e) != 0; }
+    return v;
+}
 
 static inline int dm_pad_labelled(GCController *c) {
     NSString *k = c.productCategory;
@@ -18,6 +27,7 @@ static inline uint64_t dm_pad_face(GCExtendedGamepad *g) {
     GCControllerButtonInput *a = g.buttonA, *b = g.buttonB, *x = g.buttonX, *y = g.buttonY;
     // by position: right A, bottom B, top X, left Y; with DM_PAD_LETTERS, by the letters GameController names them by, as an Xbox pad's (dm_input.h)
     if (!dm_pad_labelled(g.controller) && !dm_pad_letters()) { GCControllerButtonInput *t = a; a = b; b = t; t = x; x = y; y = t; }
+    if (dm_pad_swap_ab()) { GCControllerButtonInput *t = a; a = b; b = t; }
     return (a.isPressed ? DM_BTN_A : 0) | (b.isPressed ? DM_BTN_B : 0) | (x.isPressed ? DM_BTN_X : 0) | (y.isPressed ? DM_BTN_Y : 0);
 }
 // Player lights (a Switch Pro Controller's LEDs, a DualSense's) for player p (0-based), through GameController's playerIndex. It has only players 1-4, so 5-8 and a free
