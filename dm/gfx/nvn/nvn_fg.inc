@@ -12,6 +12,9 @@ static int g_fg_mode = -1;
 static int fg_on(void) {
     if (g_fg_mode >= 0) return g_fg_mode;
     const char *e = getenv("DM_FRAMEGEN"); int v = e && atoi(e) > 0;
+    // Asked before the device is set up (mtl_snap_on from the front end, right after the window's drawable): neither g_q4 nor g_classic is decided yet, so answer from the
+    // setting without caching it. Caching then latched "this GPU lacks Metal 4" for the whole run on a Metal 4 Mac, and frame generation never ran
+    if (!g_q4 && !g_classic) return v;
     int sup = g_q4 != nil;
     [[NSUserDefaults standardUserDefaults] setBool:!sup forKey:@"dm.framegen.unsupported"];
     if (v && !sup) {
