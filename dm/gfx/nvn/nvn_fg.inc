@@ -21,7 +21,7 @@ static int fg_on(void) {
         MLOG("[RED] frame generation (DM_FRAMEGEN): this GPU lacks Metal 4; frames are shown as the game draws them");
         v = 0;
     } else if (v) {
-        MLOG("frame generation (DM_FRAMEGEN=1): synthesizes a halfway frame between each two 30 fps presents on the display link");
+        MLOG("frame generation (DM_FRAMEGEN=1): synthesizes a halfway frame between each two presents held two display-link ticks (30 fps on a 60 Hz link, 60 fps on a 120 Hz link)");
     }
     return g_fg_mode = v;
 }
@@ -287,7 +287,10 @@ static void fgw_encode(id<MTL4CommandBuffer> cb, int k, int pk, int timed) {
 // Synthesis entry point called by snap_take right after copying slot k.
 static void fg_snap_encode(id<MTL4CommandBuffer> cb, int k, int pk, double period) {
     g_snap[k].gen_ok = 0;
-    int gen_period = period > 0.025;
+    // A present that the display link holds two ticks or more gets a generated frame on its first tick (the link side checks hold_ticks >= 2): 30 fps (period 33.3 ms) on a
+    // 60 Hz link, and 60 fps (16.7 ms) on a 120 Hz link (DM_PRESENT_LINK=2, or the variable-refresh 120 Hz link). Below 1.5 ticks there is nothing to show it on
+    double tick = 1.0 / (mtl_link_rate() > 0 ? mtl_link_rate() : 60);
+    int gen_period = period > 0.025 || period > 1.5 * tick;
     int timed = gen_period && g_fg_heap != nil;
     if (!fgw_pyramid(cb, k, timed)) { g_fg_warm = 0; return; }
     if (gen_period) fgw_encode(cb, k, pk, timed); else g_fg_warm = 0;
