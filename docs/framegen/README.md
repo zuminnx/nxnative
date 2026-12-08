@@ -1,0 +1,18 @@
+# Frame generation: this fork's record
+
+What has been measured, what has been tried and what came of it. The rules for how a number is taken
+and tagged are in `CLAUDE.md` § Measuring. Captured frames and the eval set itself live in the separate
+ML lab repo, never here.
+
+## Baselines
+
+| What | Number | Tag | Regime |
+|---|---|---|---|
+| `fgwarp` GPU time per generated frame | 3.25 ms p50, about 3.7 ms p95 | measured | M5 Max · Fire Emblem: Three Houses (010055D009F78000), first 70 s after launch · 1920x1080 · 120 Hz link (`DM_PRESENT_LINK=2`) · 60 fps game · windowed · 2026-12-07 |
+| Generated frames shown in that run | 1800; history reset 0 times; about 11 presents shown without their generated frame because they arrived late | measured | same run |
+| `fgwarp` quality on the eval set | not measured yet | | |
+
+## Experiments
+
+One file per experiment in `experiments/`, named `<date>-<slug>.md`, opening with its verdict in one
+sentence. None yet.
