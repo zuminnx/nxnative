@@ -1,0 +1,5 @@
+# Obsidian vault state: editor settings and workspace.json, which rewrites itself on every pane change.
+# Editor state, not project data. A fresh clone sets its own Obsidian settings.
+.obsidian/
+# Obsidian's own trash folder for deleted notes
+.trash/

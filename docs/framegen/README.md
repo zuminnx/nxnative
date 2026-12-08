@@ -1,6 +1,6 @@
 # Frame generation: this fork's record
 
-What has been measured, what has been tried and what came of it. The rules for how a number is taken
+What has been measured, what has been tried and what came of it. The plan is in `ROADMAP.md`. The rules for how a number is taken
 and tagged are in `CLAUDE.md` § Measuring. Captured frames and the eval set itself live in the separate
 ML lab repo, never here.
 

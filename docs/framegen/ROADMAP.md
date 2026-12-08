@@ -1,0 +1,131 @@
+# Roadmap: frame generation quality
+
+The plan from today's `fgwarp` to generated frames a player cannot tell from real ones. Each step has a
+**Done when**; a step is not started before the one it depends on is done, unless it says so. The
+owner decides at every **Decision** line, from the data the step before it brought (`CLAUDE.md` § The
+Laws). Measurements go in `README.md`, experiments in `experiments/`.
+
+## The order
+
+1. **Capture:** a frozen set of real frame sequences, repeatable on demand.
+2. **Baseline:** `fgwarp` scored on it, and a catalogue of where it fails.
+3. **Candidates:** learned interpolators scored offline against the same set.
+4. **Decision:** which route goes into the game, if any.
+5. **Port and play:** the winner in Metal 4, checked in game.
+
+Quality cannot be improved before it can be measured, so steps 1 and 2 come first whatever the route.
+
+## 1. Capture
+
+### 1a. Is the game repeatable?
+
+Run the same scripted scene twice with a fixed clock and compare the frames.
+
+- How: a headless run of Fire Emblem: Three Houses from a fresh copy of the test save, with
+  `DM_DETCLOCK=16666667 DM_DETCLOCK_PACE=1` (a fixed 60 fps clock and a fixed random seed),
+  `DM_KEYS=@<script>` (scripted input) and `DM_NVN_SHOT=<frames>:<path>/%d.png` (frames saved as PNG).
+  All three are upstream settings (`docs/env_switches.tsv`); no host change is needed.
+- Why it matters: a repeatable scene can be captured again at any time, at another resolution or for
+  the 120 Hz version, and two candidates are always compared on the very same frames.
+- That the game is repeatable under `DM_DETCLOCK` is `assumed`: upstream uses it for replay and test
+  runs, but not on this game.
+- **Done when:** two runs give identical frames, or the differences are measured and explained (for
+  example, a shader that reads host time).
+
+### 1b. The scenes
+
+Eight short scenes, each a `DM_KEYS` script from a named save, chosen so that each known weakness of
+motion estimation shows up at least once:
+
+| Scene | What it stresses |
+|---|---|
+| Walking through the monastery, camera turning | large smooth motion, parallax |
+| A character crossing close to the camera | edges of moving objects, background that appears behind them |
+| Battle map scroll with the cursor moving | fast flat motion, a small sharp UI element moving on its own |
+| Dialogue box and portraits over a moving 3D background | text and UI over motion |
+| A menu opening over the 3D scene | UI that slides and fades |
+| Combat close-up with spell effects | particles, transparency, motion blur |
+| A fade or scene transition | brightness change with no motion |
+| A hard camera cut | two unrelated frames: the right answer is to not blend them |
+
+- **Done when:** each scene has a script, a save and a short note of what it shows, in the ML lab repo.
+
+### 1c. Eval set v1
+
+- Each scene captured as about 2 seconds of consecutive frames at 1920x1080 (60 fps).
+- Every frame is scored by holding it out: a candidate gets frames *t−1* and *t+1* and must produce
+  *t*. The gap is 33 ms, twice the 16.7 ms gap of real 60→120 use, so this is a harder test than play.
+- Stored in the ML lab repo's data folder (not in git), with a manifest of file hashes.
+- **Done when:** the set is frozen as v1 (`CLAUDE.md` § The eval set is frozen), and a separate set of
+  training captures exists that shares no scene with it.
+
+### 1d. True 60→120 ground truth (can run alongside step 2)
+
+A game that renders 120 fps natively (Fire Emblem: Fortune's Weave has `fps_max 120`) gives real
+in-between frames at the real 8.3 ms gap: hold out every other frame of a 120 fps capture.
+
+- **Done when:** a small 120 fps set exists, and step 2 reports whether rankings on it agree with v1.
+
+## 2. Baseline and failure catalogue
+
+### 2a. Run `fgwarp` offline
+
+- How: a new mode in `dm/gfx/tests/t_framegen.m` that reads PNG pairs, runs the unchanged
+  `fgwarp.metal` kernels and writes the generated frame and its GPU time. The test already drives
+  `fgwarp` on synthetic scenes (`t_framegen stab`), so this adds an input path, not a new synthesizer.
+- Why not a Python copy of `fgwarp`: the number must be the in-game algorithm, not a re-implementation.
+- **Done when:** every frame of eval set v1 has an `fgwarp` output.
+
+### 2b. Score
+
+- A scorer in the ML lab: PSNR, SSIM, LPIPS and FLIP per frame; per scene the mean and the worst 5% of
+  frames; an error heatmap per frame; and a flicker score (how much the error jumps between consecutive
+  generated frames, which a player sees as shimmer).
+- **Done when:** the `fgwarp` baseline is in `README.md`, tagged `measured` with its regime.
+
+### 2c. Failure catalogue
+
+- The worst frames of each scene, looked at by the owner, sorted into failure classes: object edges,
+  UI and text, transparency and particles, fades, cuts, fine detail.
+- **Done when:** an experiment record names the classes and how much of the total error each one
+  carries.
+- **Decision:** which failure classes matter most to the owner on screen. This sets what step 3 is
+  judged on, beside the overall score.
+
+## 3. Candidates, scored offline
+
+All on the M5 Max in PyTorch (Apple GPU backend), on eval set v1, against the `fgwarp` baseline.
+
+| Candidate | Why it is on the list |
+|---|---|
+| RIFE 4.x (Practical-RIFE) | built for real-time video, any phase between frames, widely used |
+| IFRNet-S | small and fast, any phase between frames |
+| A cheap fix to `fgwarp`, aimed at the top failure class from 2c | the classic route may close most of the gap for a fraction of the cost |
+
+- Speed in PyTorch says little about a Metal 4 port, so step 3 reports quality, and the model's size
+  and operation count from which a port's cost is `derived`.
+- Licences of each model's code and weights are checked before it is scored.
+- **Done when:** one table, candidate against `fgwarp` per scene and per failure class, with the worst
+  frames side by side.
+- **Decision:** whether the learned route continues; if so, which model, and whether to fine-tune it on
+  the training captures from 1c (never on the eval set).
+
+## 4. Port and play (after the decision)
+
+- **Decision first:** how the network runs (hand-written Metal 4 compute and tensor operations, Metal 4's
+  machine learning encoder, or Core ML). Open in `CLAUDE.md` § Decisions.
+- The port replaces the synthesis inside `nvn_fg.inc`'s existing shell (snapshot ring, pacing, timing)
+  and keeps `fgwarp` as the fallback.
+- **Done when:** the port's output matches the offline model on eval set v1 within an agreed tolerance;
+  its GPU time per generated frame fits between two real frames on the M5 Max at 1080p (p95, measured);
+  and an in-game run on the 240 Hz screen shows no late generated frames beyond the `fgwarp` baseline
+  and passes the owner's eye.
+
+## Later (not planned yet)
+
+- **240 Hz:** three generated frames per real one at phases ¼, ½ and ¾, plus a 240 Hz display link
+  mode. Candidates that work at any phase (RIFE, IFRNet) make the synthesis side cheap.
+- **Game signals:** the depth buffer for object edges, and drawing the 3D scene before the UI so the UI
+  is never warped. Game-specific, so off unless asked for (`CLAUDE.md` commitment 2).
+- **Upstream:** an issue on seedds/nxnative with the step 3 table, before any pull request, and only
+  with the owner's go-ahead.

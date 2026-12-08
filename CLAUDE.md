@@ -61,7 +61,11 @@ route around the rule.**
 | `AGENTS.md` | upstream's map of the codebase and its rules |
 | `docs/reference/frame-rate.md` § Frame generation between held presents | how upstream's frame generation works, and its fixes |
 | `docs/env_switches.tsv` (`DM_FRAMEGEN`, `DM_FRAMEGEN_SCALE`, `DM_PRESENT_LINK`) | every setting, with what it does |
+| `docs/framegen/ROADMAP.md` | the plan: the steps, each with its *Done when*, and the owner's decision points |
 | `docs/framegen/README.md` | this fork's record: the baselines, the eval set, one file per experiment |
+
+`docs/framegen/` is also the owner's Obsidian vault; its `.obsidian/` folder is editor state and is
+ignored.
 
 **When a measurement lands, the record changes in the same work unit.** A finished experiment writes
 its file under `docs/framegen/experiments/` before the work is done, with a one-sentence verdict.
@@ -227,7 +231,8 @@ weights may come from.
 |---|---|
 | Change when or how often frames are generated | `dm/gfx/nvn/nvn_fg.inc`, then the display link side in `nvn_mtl.m` |
 | Change how a frame is synthesized | `dm/gfx/msl/fgwarp.metal`, scored offline first (§ Measuring) |
-| Any quality or speed idea | `docs/framegen/README.md`: what has been tried, and the baseline it must beat |
+| Any quality or speed idea | `docs/framegen/ROADMAP.md` for where it fits, then `README.md`: what has been tried, and the baseline it must beat |
+| "What's next?" | `docs/framegen/ROADMAP.md`: the first step whose *Done when* is not met |
 | A crash, `[RED]` line or wrong picture | `docs/agents/symptoms.md` (upstream's symptom index) |
 | A setting's meaning | `docs/env_switches.tsv` |
 | Build or run a game | § Commands, then § The Laws on saves, test builds and load |
