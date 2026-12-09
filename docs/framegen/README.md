@@ -8,7 +8,7 @@ Nakawari (`~/Developer/nakawari`, local only), never here.
 
 | What | Number | Tag | Regime |
 |---|---|---|---|
-| `fgwarp` GPU time per generated frame | 3.25 ms p50, about 3.7 ms p95 | measured | M5 Max · Fire Emblem: Three Houses (010055D009F78000), first 70 s after launch · 1920x1080 · 120 Hz link (`DM_PRESENT_LINK=2`) · 60 fps game · windowed · 2026-12-07 |
+| `fgwarp` GPU time per generated frame (before upstream's `d70a4b7`; to be measured again) | 3.25 ms p50, about 3.7 ms p95 | measured | M5 Max · Fire Emblem: Three Houses (010055D009F78000), first 70 s after launch · 1920x1080 · 120 Hz link (`DM_PRESENT_LINK=2`) · 60 fps game · windowed · 2026-12-07 |
 | Generated frames shown in that run | 1800; history reset 0 times; about 11 presents shown without their generated frame because they arrived late | measured | same run |
 | `fgwarp` quality on the eval set | not measured yet | | |
 
@@ -20,3 +20,4 @@ sentence.
 | Experiment | Verdict |
 |---|---|
 | [1a: repeatability](experiments/2026-12-10-1a-repeatability.md) | Fire Emblem: Three Houses is not repeatable under `DM_DETCLOCK`: its threads run on host time, so runs part by frame 246 to 300. Captures are made once and frozen by hash. |
+| [A/B by eye: upstream's anti-aliased `fgwarp`](experiments/2026-12-10-ab-upstream-antialias.md) | Upstream's `d70a4b7` does not fix the save file list scroll in Fire Emblem: Three Houses at 60 -> 120; the owner saw the same breakup. |
