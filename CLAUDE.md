@@ -63,6 +63,8 @@ route around the rule.**
 | `docs/env_switches.tsv` (`DM_FRAMEGEN`, `DM_FRAMEGEN_SCALE`, `DM_PRESENT_LINK`) | every setting, with what it does |
 | `docs/framegen/ROADMAP.md` | the plan: the steps, each with its *Done when*, and the owner's decision points |
 | `docs/framegen/README.md` | this fork's record: the baselines, the eval set, one file per experiment |
+| `docs/framegen/LANDSCAPE.md` | every option for better generated frames, ranked, with status and evidence |
+| `docs/framegen/research/` | what others found (papers, products, projects): patterns and numbers, never code |
 
 `docs/framegen/` is also the owner's Obsidian vault; its `.obsidian/` folder is editor state and is
 ignored.
