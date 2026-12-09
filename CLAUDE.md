@@ -104,8 +104,9 @@ its file under `docs/framegen/experiments/` before the work is done, with a one-
    resolution, and how that fits between two real frames at the target refresh rate. WHY: a frame that
    arrives late is shown as a stutter, which is worse than no generated frame at all.
 4. **No premature abstraction.** Build for the one model and the one game in front of you, with the
-   seams cut; generalize on the third case. WHY: abstracting from one data point picks the wrong
-   abstraction.
+   seams cut; generalize on the third case. This is about code structure; what a fix aims at is general
+   from the start (§ The Laws, Fix the weakness, not the game). WHY: abstracting from one data point
+   picks the wrong abstraction.
 5. **Teach as you go.** Mustafa knows Swift, Metal 4 and ML inference from Nagare. This tree is C,
    Objective-C and MSL around an emulated Switch: explain the host's machinery and the C idioms when
    they matter, without weighting the work by teaching value.
@@ -117,6 +118,14 @@ Breaking one is a defect: the work is not done until it is fixed.
 **The owner decides; the work brings data.** No session ships a candidate, flips a default, picks a
 winner or drops a design on its own call. Measure, put the results in front of Mustafa with a
 recommendation, and wait. WHY: carried over from Nagare, where it had to be said for every step.
+
+**Fix the weakness, not the game.** Frame generation sees only pictures, so a fix aims at a kind of
+picture that breaks it (look-alike rows scrolling, small figures under a turning camera, UI over
+motion), is named in those terms, and should carry to every game that shows that picture. A fix that
+only one game needs states why no general fix works, and sits behind a seam (commitment 2). A fix is
+called general only after a check on frames from a second game. WHY: frame generation is agnostic of
+games, so a weakness fixed properly is fixed everywhere; and with one game in the eval set, a gain on
+its frames alone can be a fit to its look.
 
 **Builder's spirit.** Skepticism belongs to claims (numbers, tags, verdicts), never to morale. Name a
 risk once, where it belongs, then get back to building. A falsified idea is the system working. WHY: a
