@@ -74,6 +74,17 @@ in-between frames at the real 8.3 ms gap: hold out every other frame of a 120 fp
 
 - **Done when:** a small 120 fps set exists, and step 2 reports whether rankings on it agree with v1.
 
+### 1e. A second game (can run alongside step 2)
+
+A fix is called general only once a second game's frames agree (`CLAUDE.md` § The Laws, Fix the
+weakness, not the game). The owner's choice, 2026-12-10: **The Legend of Zelda: Breath of the Wild**
+(`01007EF00011E000`, update 1.9.0, 60 fps), from the owner's own save far into the game, kept in the ML
+lab. Open world, foliage, a third-person camera, a painterly look and another engine: little in common
+with Fire Emblem: Three Houses beyond the 60 -> 120 path.
+
+- **Done when:** a handful of scenes from it are captured and frozen the same way as v1 (a set of its own,
+  scored beside v1, never mixed into it).
+
 ## 2. Baseline and failure catalogue
 
 ### 2a. Run `fgwarp` offline
