@@ -100,6 +100,10 @@ with Fire Emblem: Three Houses beyond the 60 -> 120 path.
   `fgwarp` on synthetic scenes (`t_framegen stab`), so this adds an input path, not a new synthesizer.
 - Why not a Python copy of `fgwarp`: the number must be the in-game algorithm, not a re-implementation.
 - **Done when:** every frame of eval set v1 has an `fgwarp` output.
+- **Done, 2026-12-10:** `t_framegen eval` runs the unchanged fgwarp on a scene's frames, every held-out frame from
+  its two true neighbours, in one stream a parity (checked: a still picture generates itself; a known pan beats
+  repeating the previous frame by 18 dB; a deliberate off-by-one is caught). All 2,242 held-out frames of v1
+  have an output.
 
 ### 2b. Score
 
