@@ -13,6 +13,14 @@ Nakawari (`~/Developer/nakawari`, local only), never here.
 | `experiments/` | what we measured: one file per experiment, dated, never rewritten |
 | `research/` | what others found: patterns and numbers, never code, one note per topic |
 
+## The eval set
+
+**v1, frozen 2026-12-10:** 19 scenes of Fire Emblem: Three Houses, 120 consecutive frames each (2,280 at
+1920x1080), from the owner's own play, captured with `DM_BURST` (M5 Max, window, 60 fps, frame generation
+off). Kept in the ML lab: `sets/fe3h-eval-v1.tsv` lists the scenes and the frames' manifest hash
+(`edbe3b1789c9922dabc40747a7a119a47467e5a27a917c0ad82e570ef587a9a2`). Scored by holding out each frame
+and generating it from its two neighbours, 118 held-out frames a scene.
+
 ## Baselines
 
 | What | Number | Tag | Regime |
@@ -30,3 +38,4 @@ sentence.
 |---|---|
 | [1a: repeatability](experiments/2026-12-10-1a-repeatability.md) | Fire Emblem: Three Houses is not repeatable under `DM_DETCLOCK`: its threads run on host time, so runs part by frame 246 to 300. Captures are made once and frozen by hash. |
 | [A/B by eye: upstream's anti-aliased `fgwarp`](experiments/2026-12-10-ab-upstream-antialias.md) | Upstream's `d70a4b7` does not fix the save file list scroll in Fire Emblem: Three Houses at 60 -> 120; the owner saw the same breakup. |
+| [1b and 1c: capturing real play](experiments/2026-12-10-1b-capturing-real-play.md) | Scripted input and replays cannot reach the same moments twice, so frames are saved in bursts during the owner's own play; eval set v1 is 19 scenes captured that way. |

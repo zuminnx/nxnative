@@ -57,6 +57,9 @@ motion estimation shows up at least once:
   battle preparations), the owner's choice on 2026-12-10. The save file list was added on the same day,
   after the owner saw it break worst of all in game (rows pasted into their neighbours while scrolling).
 - **Done when:** each scene has a script, a save and a short note of what it shows, in the ML lab repo.
+- **Done, 2026-12-10, differently:** scripts could not reach the same moments twice (runs drift; a replay
+  of recorded play leaves it), so scenes were captured in the owner's own play with `DM_BURST` instead
+  ([experiment](experiments/2026-12-10-1b-capturing-real-play.md)).
 
 ### 1c. Eval set v1
 
@@ -66,6 +69,9 @@ motion estimation shows up at least once:
 - Stored in the ML lab repo's data folder (not in git), with a manifest of file hashes.
 - **Done when:** the set is frozen as v1 (`CLAUDE.md` § The eval set is frozen), and a separate set of
   training captures exists that shares no scene with it.
+- **Done, 2026-12-10:** eval set v1 is 19 scenes, 2,280 frames, frozen in the ML lab
+  (`sets/fe3h-eval-v1.tsv`, manifest hash `edbe3b17…`); training pool v1 is 28 other bursts
+  (`sets/fe3h-train-v1.tsv`).
 
 ### 1d. True 60→120 ground truth (can run alongside step 2)
 
