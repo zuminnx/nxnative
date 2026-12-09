@@ -30303,12 +30303,55 @@ void dm_gfx_shot_at(long k, const char *path) {
     else MLOG("[RED] more than %d screenshot requests; dropping %s", SHOTQ_MAX, path);
     pthread_mutex_unlock(&g_shotq_mu);
 }
+// DM_BURST=<folder>: a burst saves the next presented frames (DM_BURST_FRAMES, 120 unless set) as <folder>/burst-NNN/<frame>.ppm, started by the DualSense touchpad's click
+// (front_mac.m) or a DM_CTL "burst [frames]" line, for capturing frames of real play. A frame saved is one presented frame, so frames come out consecutive even while the
+// readbacks slow the game. One burst at a time; without DM_BURST a start does nothing.
+static _Atomic int g_burst_left; static char g_burst_path[1024]; static int g_burst_seq;
+int dm_gfx_burst(int frames) {
+    const char *dir = getenv("DM_BURST");
+    if (!dir || !*dir) { static int once; if (!once++) MLOG("burst: DM_BURST names no folder, so there is nothing to start"); return 0; }
+    if (atomic_load(&g_burst_left) > 0) { MLOG("burst %d is still running: a start waits for it to end", g_burst_seq); return 0; }
+    if (frames <= 0) { const char *e = getenv("DM_BURST_FRAMES"); frames = e ? atoi(e) : 0; if (frames <= 0) frames = 120; }
+    if (mkdir(dir, 0755) && errno != EEXIST) { MLOG("[RED] burst: cannot make %s", dir); return 0; }
+    char d[960];
+    for (;;) {
+        snprintf(d, sizeof d, "%s/burst-%03d", dir, ++g_burst_seq);
+        if (!mkdir(d, 0755)) break;
+        if (errno != EEXIST || g_burst_seq >= 999) { MLOG("[RED] burst: cannot make %s", d); return 0; }
+    }
+    snprintf(g_burst_path, sizeof g_burst_path, "%s/%%d.ppm", d);
+    MLOG("burst %d: the next %d presented frames → %s", g_burst_seq, frames, d);
+    atomic_store(&g_burst_left, frames);
+    return frames;
+}
+int dm_gfx_burst_left(void) { return atomic_load(&g_burst_left); }
 // DM_NVN_SHOT_OUT=WIDTHxHEIGHT (for picture quality metrics): the present-frame screenshot instead captures the result "upscaled to this resolution by the present pass", i.e. the picture the player sees on a screen
 // of that size (with DM_PRESENT_UPSCALE=metalfx through MetalFX, on the Metal 4 queue: present_offscreen_m4); screen=0 (texture dump) is unaffected.
 // Without it, a window the game crops (nvnWindowSetCrop) is captured the same way at the window texture's own size: what is outside the crop is never presented and holds
 // whatever the texture held before (Bastion crops its 1920x1080 window textures to 1600x900; the strip outside was black in some runs and purple in others, which regress.py
 // took for a rendering change). An uncropped 8-bit window is read as it is, so its shots are the texture's own pixels. A window of another format (a PQ window of an HDR game,
 // RGB10A2) is drawn the same way at its own size, through the present's route into 8 bits (present_route: fs_pq_to_sdr), so DM_CTL "shot" and regression shots work with DM_HDR=2
+// A shot whose path ends in .ppm is written as a binary PPM (P6: 8-bit RGB, no compression) on a serial background queue: the present thread waits only for the readback,
+// not for an encoder, so a run of consecutive frames (DM_BURST, or DM_NVN_SHOT over a frame range) slows the game far less than PNG shots, which encode on the present thread
+// (60-100 ms a frame). At most 240 frames wait to be written (2 GB at 1080p); a present that would exceed that waits for the oldest.
+static void shot_ppm(id<MTLBuffer> buf, size_t w, size_t h, size_t row, int bgra, const char *path) {
+    static dispatch_queue_t q; static dispatch_semaphore_t room; static dispatch_once_t once;
+    dispatch_once(&once, ^{ q = dispatch_queue_create("dm.shot.ppm", DISPATCH_QUEUE_SERIAL); room = dispatch_semaphore_create(240); });
+    char *p = strdup(path); if (!p) return;
+    dispatch_semaphore_wait(room, DISPATCH_TIME_FOREVER);
+    dispatch_async(q, ^{
+        FILE *f = fopen(p, "wb"); uint8_t *line = malloc(w * 3); int ok = f && line && fprintf(f, "P6\n%zu %zu\n255\n", w, h) > 0;
+        const uint8_t *s = buf.contents;
+        for (size_t y = 0; ok && y < h; y++) {
+            const uint8_t *r = s + y * row;
+            for (size_t x = 0; x < w; x++) { line[3 * x] = r[4 * x + (bgra ? 2 : 0)]; line[3 * x + 1] = r[4 * x + 1]; line[3 * x + 2] = r[4 * x + (bgra ? 0 : 2)]; }
+            ok = fwrite(line, 1, w * 3, f) == w * 3;
+        }
+        if (f && fclose(f)) ok = 0;
+        if (!ok) MLOG("[RED] screenshot %s failed: cannot write", p);
+        free(line); free(p); dispatch_semaphore_signal(room);
+    });
+}
 static void shot(id<MTLTexture> src, const char *path, int screen, const int crop[4]) {
     static int out_w = -1, out_h;
     if (out_w < 0) {
@@ -30341,6 +30384,8 @@ static void shot(id<MTLTexture> src, const char *path, int screen, const int cro
         uint8_t *p = buf.contents, *tmp = malloc(row);
         if (tmp) { for (size_t y = 0; y < h / 2; y++) { memcpy(tmp, p + y * row, row); memcpy(p + y * row, p + (h - 1 - y) * row, row); memcpy(p + (h - 1 - y) * row, tmp, row); } free(tmp); } }
     int bgra = read.pixelFormat == MTLPixelFormatBGRA8Unorm || read.pixelFormat == MTLPixelFormatBGRA8Unorm_sRGB;
+    size_t pl = strlen(path);
+    if (pl > 4 && !strcmp(path + pl - 4, ".ppm")) { shot_ppm(buf, w, h, row, bgra, path); return; }
     CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGBitmapInfo bi = bgra ? (kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little) : (CGBitmapInfo)kCGImageAlphaNoneSkipLast;
     CGContextRef ctx = CGBitmapContextCreate(buf.contents, w, h, 8, row, cs, bi);
@@ -31535,6 +31580,10 @@ static int present_now(id<MTLTexture> src, uint64_t serial, double period, uint6
     pthread_mutex_lock(&g_shotq_mu);
     for (int i = 0; i < g_nshotq;) if (g_present_n >= g_shotq[i].frame) { present_shot(src, g_shotq[i].path, crop, ev_val, &shot_ready); g_shotq[i] = g_shotq[--g_nshotq]; } else i++;
     pthread_mutex_unlock(&g_shotq_mu);
+    if (atomic_load(&g_burst_left) > 0) {
+        char path[1024]; snprintf(path, sizeof path, g_burst_path, (int)g_present_n); present_shot(src, path, crop, ev_val, &shot_ready);
+        if (atomic_fetch_sub(&g_burst_left, 1) == 1) MLOG("burst %d done at present %llu", g_burst_seq, (unsigned long long)g_present_n);
+    }
 
     if (atomic_load(&g_gpu_lost) || atomic_load(&g_present_suspended)) return 0;
     CAMetalLayer *layer = (__bridge CAMetalLayer *)front_metal_layer();

@@ -499,7 +499,26 @@ static void pad_read(GCExtendedGamepad *g) {
 }
 // Home and Capture: without this macOS takes them as system gestures (Home opens the Games app). Capture takes a screenshot (shot_take), Home quits when it is held (hq_poll).
 // macOS 27 respects the claim when the Home button setting for apps lets the app decide (hq_log_setting names it in the log)
+// DM_BURST (nvn_mtl.m dm_gfx_burst): a DualSense's touchpad click, which no game reads, starts a burst of saved frames, and the light bar shows red until the burst ends,
+// so a player capturing frames of their own play knows it fired. Its colour is put back afterwards; a pad without a light only starts the burst.
+static void pad_burst_light_wait(GCDeviceLight *l, GCColor *was) {
+    if (dm_gfx_burst_left() > 0) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ pad_burst_light_wait(l, was); }); return; }
+    l.color = was;
+}
+static void pad_burst_trigger(GCController *c) {
+    if (![c.extendedGamepad isKindOfClass:GCDualSenseGamepad.class]) return;
+    ((GCDualSenseGamepad *)c.extendedGamepad).touchpadButton.pressedChangedHandler = ^(GCControllerButtonInput *b, float v, BOOL down) {
+        (void)b; (void)v;
+        if (down) dispatch_async(dispatch_get_main_queue(), ^{
+            GCDeviceLight *l = c.light;
+            if (!dm_gfx_burst(0) || !l) return;
+            GCColor *was = l.color; l.color = [[GCColor alloc] initWithRed:1 green:0 blue:0];
+            pad_burst_light_wait(l, was);
+        });
+    };
+}
 static void pad_keep_system_buttons(GCController *c) {
+    pad_burst_trigger(c);
     for (NSString *b in @[GCInputButtonHome, GCInputButtonShare]) c.physicalInputProfile.buttons[b].preferredSystemGestureState = GCSystemGestureStateDisabled;
     c.extendedGamepad.buttonHome.pressedChangedHandler = ^(GCControllerButtonInput *b, float v, BOOL down) { (void)b; (void)v; (void)down; if (g_in.pad_on) hq_poll(); };
     GCControllerButtonInput *share = c.physicalInputProfile.buttons[GCInputButtonShare];
