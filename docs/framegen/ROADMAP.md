@@ -38,7 +38,7 @@ Run the same scripted scene twice with a fixed clock and compare the frames.
 
 ### 1b. The scenes
 
-Eight short scenes, each a `DM_KEYS` script from a named save, chosen so that each known weakness of
+Nine short scenes, each a `DM_KEYS` script from a named save, chosen so that each known weakness of
 motion estimation shows up at least once:
 
 | Scene | What it stresses |
@@ -51,7 +51,11 @@ motion estimation shows up at least once:
 | Combat close-up with spell effects | particles, transparency, motion blur |
 | A fade or scene transition | brightness change with no motion |
 | A hard camera cut | two unrelated frames: the right answer is to not blend them |
+| Scrolling the save file list | look-alike rows moving fast: the motion search matches a row to its neighbour, and pieces of the wrong row are pasted in |
 
+- Scenes start from the canonical save in the ML lab: FILE 6 (Ch. 2, the monastery) or FILE 17 (Ch. 13,
+  battle preparations), the owner's choice on 2026-12-10. The save file list was added on the same day,
+  after the owner saw it break worst of all in game (rows pasted into their neighbours while scrolling).
 - **Done when:** each scene has a script, a save and a short note of what it shows, in the ML lab repo.
 
 ### 1c. Eval set v1
