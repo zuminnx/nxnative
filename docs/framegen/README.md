@@ -4,6 +4,15 @@ What has been measured, what has been tried and what came of it. The plan is in 
 and tagged are in `CLAUDE.md` § Measuring. Captured frames and the eval set itself live in the ML lab,
 Nakawari (`~/Developer/nakawari`, local only), never here.
 
+## This folder
+
+| Where | Holds |
+|---|---|
+| `ROADMAP.md` | the plan: steps, each with its *Done when*, and the owner's decision points |
+| `LANDSCAPE.md` | every option for better generated frames, ranked, with its status and evidence |
+| `experiments/` | what we measured: one file per experiment, dated, never rewritten |
+| `research/` | what others found: patterns and numbers, never code, one note per topic |
+
 ## Baselines
 
 | What | Number | Tag | Regime |
