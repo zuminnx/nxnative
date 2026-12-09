@@ -31,6 +31,10 @@ Run the same scripted scene twice with a fixed clock and compare the frames.
   runs, but not on this game.
 - **Done when:** two runs give identical frames, or the differences are measured and explained (for
   example, a shader that reads host time).
+- **Done, 2026-12-10:** not repeatable. Runs part by frame 246 to 300, before any input, because the
+  game's threads run on host time, which `DM_DETCLOCK` does not fix. So every capture below is made once
+  and frozen by hash; a new resolution or frame rate is a new capture
+  ([experiment](experiments/2026-12-10-1a-repeatability.md)).
 
 ### 1b. The scenes
 

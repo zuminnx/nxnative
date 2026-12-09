@@ -15,4 +15,8 @@ Nakawari (`~/Developer/nakawari`, local only), never here.
 ## Experiments
 
 One file per experiment in `experiments/`, named `<date>-<slug>.md`, opening with its verdict in one
-sentence. None yet.
+sentence.
+
+| Experiment | Verdict |
+|---|---|
+| [1a: repeatability](experiments/2026-12-10-1a-repeatability.md) | Fire Emblem: Three Houses is not repeatable under `DM_DETCLOCK`: its threads run on host time, so runs part by frame 246 to 300. Captures are made once and frozen by hash. |
