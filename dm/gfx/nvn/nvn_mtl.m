@@ -30306,7 +30306,9 @@ void dm_gfx_shot_at(long k, const char *path) {
 // DM_BURST=<folder>: a burst saves the next presented frames (DM_BURST_FRAMES, 120 unless set) as <folder>/burst-NNN/<frame>.ppm, started by the DualSense touchpad's click
 // (front_mac.m) or a DM_CTL "burst [frames]" line, for capturing frames of real play. A frame saved is one presented frame, so frames come out consecutive even while the
 // readbacks slow the game. One burst at a time; without DM_BURST a start does nothing.
-static _Atomic int g_burst_left; static char g_burst_path[1024]; static int g_burst_seq;
+// A burst's frames are written after it ends (shot_ppm's queue): g_ppm_pending counts frames not yet written, so the front end shows the folder still being written to,
+// and g_ppm_waits counts presents that waited for room in that queue, which a burst started before the last one was written can cause on a slow folder.
+static _Atomic int g_burst_left, g_ppm_pending, g_ppm_waits; static char g_burst_path[1024]; static int g_burst_seq, g_burst_waits0;
 int dm_gfx_burst(int frames) {
     const char *dir = getenv("DM_BURST");
     if (!dir || !*dir) { static int once; if (!once++) MLOG("burst: DM_BURST names no folder, so there is nothing to start"); return 0; }
@@ -30319,12 +30321,15 @@ int dm_gfx_burst(int frames) {
         if (!mkdir(d, 0755)) break;
         if (errno != EEXIST || g_burst_seq >= 999) { MLOG("[RED] burst: cannot make %s", d); return 0; }
     }
+    if (atomic_load(&g_ppm_pending) > 0) MLOG("burst %d: %d frames of the last burst are still being written, so the game may wait for room", g_burst_seq + 1, atomic_load(&g_ppm_pending));
     snprintf(g_burst_path, sizeof g_burst_path, "%s/%%d.ppm", d);
     MLOG("burst %d: the next %d presented frames → %s", g_burst_seq, frames, d);
+    g_burst_waits0 = atomic_load(&g_ppm_waits);
     atomic_store(&g_burst_left, frames);
     return frames;
 }
 int dm_gfx_burst_left(void) { return atomic_load(&g_burst_left); }
+int dm_gfx_burst_writing(void) { return atomic_load(&g_ppm_pending); }
 // DM_NVN_SHOT_OUT=WIDTHxHEIGHT (for picture quality metrics): the present-frame screenshot instead captures the result "upscaled to this resolution by the present pass", i.e. the picture the player sees on a screen
 // of that size (with DM_PRESENT_UPSCALE=metalfx through MetalFX, on the Metal 4 queue: present_offscreen_m4); screen=0 (texture dump) is unaffected.
 // Without it, a window the game crops (nvnWindowSetCrop) is captured the same way at the window texture's own size: what is outside the crop is never presented and holds
@@ -30338,7 +30343,8 @@ static void shot_ppm(id<MTLBuffer> buf, size_t w, size_t h, size_t row, int bgra
     static dispatch_queue_t q; static dispatch_semaphore_t room; static dispatch_once_t once;
     dispatch_once(&once, ^{ q = dispatch_queue_create("dm.shot.ppm", DISPATCH_QUEUE_SERIAL); room = dispatch_semaphore_create(240); });
     char *p = strdup(path); if (!p) return;
-    dispatch_semaphore_wait(room, DISPATCH_TIME_FOREVER);
+    if (dispatch_semaphore_wait(room, DISPATCH_TIME_NOW)) { atomic_fetch_add(&g_ppm_waits, 1); dispatch_semaphore_wait(room, DISPATCH_TIME_FOREVER); }
+    atomic_fetch_add(&g_ppm_pending, 1);
     dispatch_async(q, ^{
         FILE *f = fopen(p, "wb"); uint8_t *line = malloc(w * 3); int ok = f && line && fprintf(f, "P6\n%zu %zu\n255\n", w, h) > 0;
         const uint8_t *s = buf.contents;
@@ -30349,7 +30355,7 @@ static void shot_ppm(id<MTLBuffer> buf, size_t w, size_t h, size_t row, int bgra
         }
         if (f && fclose(f)) ok = 0;
         if (!ok) MLOG("[RED] screenshot %s failed: cannot write", p);
-        free(line); free(p); dispatch_semaphore_signal(room);
+        free(line); free(p); atomic_fetch_sub(&g_ppm_pending, 1); dispatch_semaphore_signal(room);
     });
 }
 static void shot(id<MTLTexture> src, const char *path, int screen, const int crop[4]) {
@@ -31582,7 +31588,10 @@ static int present_now(id<MTLTexture> src, uint64_t serial, double period, uint6
     pthread_mutex_unlock(&g_shotq_mu);
     if (atomic_load(&g_burst_left) > 0) {
         char path[1024]; snprintf(path, sizeof path, g_burst_path, (int)g_present_n); present_shot(src, path, crop, ev_val, &shot_ready);
-        if (atomic_fetch_sub(&g_burst_left, 1) == 1) MLOG("burst %d done at present %llu", g_burst_seq, (unsigned long long)g_present_n);
+        if (atomic_fetch_sub(&g_burst_left, 1) == 1) {
+            int waits = atomic_load(&g_ppm_waits) - g_burst_waits0;
+            MLOG("burst %d done at present %llu; %d presents waited for the writer", g_burst_seq, (unsigned long long)g_present_n, waits);
+        }
     }
 
     if (atomic_load(&g_gpu_lost) || atomic_load(&g_present_suspended)) return 0;

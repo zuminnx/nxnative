@@ -499,10 +499,14 @@ static void pad_read(GCExtendedGamepad *g) {
 }
 // Home and Capture: without this macOS takes them as system gestures (Home opens the Games app). Capture takes a screenshot (shot_take), Home quits when it is held (hq_poll).
 // macOS 27 respects the claim when the Home button setting for apps lets the app decide (hq_log_setting names it in the log)
-// DM_BURST (nvn_mtl.m dm_gfx_burst): a DualSense's touchpad click, which no game reads, starts a burst of saved frames, and the light bar shows red until the burst ends,
-// so a player capturing frames of their own play knows it fired. Its colour is put back afterwards; a pad without a light only starts the burst.
+// DM_BURST (nvn_mtl.m dm_gfx_burst): a DualSense's touchpad click, which no game reads, starts a burst of saved frames. The light bar is red while the burst saves frames
+// and amber while they are still being written to the folder (a NAS over 1 GbE takes about 13 s for 240 frames at 1080p), so a player knows when the next burst will not
+// make the game wait. Its colour is put back afterwards; a pad without a light only starts the burst.
 static void pad_burst_light_wait(GCDeviceLight *l, GCColor *was) {
-    if (dm_gfx_burst_left() > 0) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ pad_burst_light_wait(l, was); }); return; }
+    if (dm_gfx_burst_left() > 0 || dm_gfx_burst_writing() > 0) {
+        if (dm_gfx_burst_left() == 0) l.color = [[GCColor alloc] initWithRed:1 green:0.55f blue:0];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ pad_burst_light_wait(l, was); }); return;
+    }
     l.color = was;
 }
 static void pad_burst_trigger(GCController *c) {

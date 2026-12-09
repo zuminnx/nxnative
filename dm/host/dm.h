@@ -348,6 +348,7 @@ void dm_gfx_enter(void); void dm_gfx_leave(void);   // hle_nvn.c: the gate dm_gf
 void dm_gfx_shot_at(long k, const char *path);   // graphics side: screenshot of the k-th frame after the current presented frame (nvn_mtl.m)
 int dm_gfx_burst(int frames);   // graphics side: save the next frames presented frames (0: DM_BURST_FRAMES, else 120) in a new numbered folder under DM_BURST; the count started, 0 if none (nvn_mtl.m)
 int dm_gfx_burst_left(void);    // graphics side: the presented frames the running burst has still to save, 0 when none runs
+int dm_gfx_burst_writing(void); // graphics side: the frames of bursts saved but not yet written to the folder
 uint64_t dm_gfx_capture_next(void (*cb)(void *cgimage, void *ctx), void *ctx);   // graphics side: async screenshot of the next presented frame at the game's cropped presented size (nvn_mtl.m); cb runs once with a CGImageRef or NULL
 void dm_gfx_capture_cancel(uint64_t id);         // cancel a pending dm_gfx_capture_next request (0 = any); invokes its callback with NULL if not yet consumed
 void dm_shot_written(const char *path, int ok);   // The graphics side finished writing a screenshot to disk (diag.c: DM_TICK_HOLD=E:SHOT unfreezes on this)
