@@ -124,9 +124,11 @@ def check_sword_shield_period_table(module, start):
 
 
 # Both profiles opt in. Initialize both periods before the app can select
-# them again, then select the existing 60 Hz entry for each slot.
+# them again, then select the existing 60 Hz entry for each slot when
+# DM_FPS_TARGET=60 (the profile default); 30 or 0 runs the original 30 Hz code.
 sword_shield_scheduler = {
     'name': 'Pokémon Sword and Shield 60 Hz scheduler',
+    'fps_60': True,
     'functions': [
         {
             'size': 0x3d8,
@@ -858,7 +860,119 @@ def hal_basil_initialize_base_system_88(ctx):
     _hal_basil_initialize_base_system(ctx, 0x88, 'fd7bbda9')  # stp x29,x30,[sp,#-0x30]!
 
 
+# Koei Tecmo's KTGL compressed stream reader splits reads into 16 KiB chunks and
+# enqueues every CInflateTask up front before entering its work-stealing drain
+# loop. All tasks share a fixed 16,000-slot slab allocator (0x1f4000 / 0x80)
+# whose callers do not null-check the result. On fast host storage (NVMe or warm
+# page cache) with all six Switch 2 cores active, two concurrent ~140-153 MB
+# shader-package loads request 9,330 + 8,531 = 17,861 slots in one dispatch
+# batch and dereference NULL at CInflateTask construction. Cap each parallel
+# batch to 512 chunks (8 MiB, <= 2,560 slots across 5 workers) and loop back to
+# the parallel dispatch after draining while full 16 KiB chunks remain.
+def ktgl_batch_inflate_tasks(ctx):
+    cap_site = ctx.base + 0x84    # lsr x26, x24, #14
+    loop_entry = ctx.base + 0x140 # ldr x24, [x20, #0x4030]
+    next_site = ctx.base + 0x2a0  # subs x23, x23, x19
+    ctx.site(cap_site, '1aff4ed3')
+    ctx.site(loop_entry, '981a60f9')
+    ctx.site(next_site, 'f70213eb')
+
+    batch = 512
+    lsr_x26_x24_14 = 0xd34eff1a
+    cmp_x26_batch = 0xf100001f | (batch << 10) | (26 << 5)  # cmp x26, #512
+    bls_skip_mov = 0x54000049                                # b.ls +8
+    mov_w26_batch = 0x52800000 | (batch << 5) | 26           # mov w26, #512
+    sub_x24_x23_x19 = 0xcb1302f8                             # sub x24, x23, x19
+    subs_x23_x23_x19 = 0xeb1302f7                            # subs x23, x23, x19
+
+    # Cap the initial batch size before deciding between 0, 1, or parallel chunks.
+    cap_stub = ctx.here()
+    ctx.emit(lsr_x26_x24_14)
+    ctx.emit(cmp_x26_batch)
+    ctx.emit(bls_skip_mov)
+    ctx.emit(mov_w26_batch)
+    ctx.emit(nso_asm.B(ctx.here(), cap_site + 4))
+
+    # After draining a batch, loop while at least one full 16 KiB chunk remains.
+    next_stub = ctx.here()
+    ctx.emit(sub_x24_x23_x19)
+    ctx.emit(lsr_x26_x24_14)
+    cbz_at = ctx.here()
+    ctx.emit(0xb4000000 | (5 << 5) | 26)  # cbz x26, +20 (done)
+    ctx.emit(cmp_x26_batch)
+    ctx.emit(bls_skip_mov)
+    ctx.emit(mov_w26_batch)
+    ctx.emit(nso_asm.B(ctx.here(), loop_entry))
+    assert ctx.here() == cbz_at + 20
+    ctx.emit(subs_x23_x23_x19)
+    ctx.emit(nso_asm.B(ctx.here(), next_site + 4))
+
+    ctx.put(cap_site, [nso_asm.B(cap_site, cap_stub)], 'KTGL: cap parallel CInflateTask batch to 512 chunks')
+    ctx.put(next_site, [nso_asm.B(next_site, next_stub)], 'KTGL: loop remaining 16 KiB chunks after draining CInflateTask batch')
+
+
+def gsys_model_cmd_pool_round(ctx):
+    """Round gsys::ModelResource::create's one-shot command-memory pool request up to the
+    backing pool size so agl::GPUMemMgr does not allocate unused sub-allocator free-list
+    metadata when compact host NVN recordings are smaller than Switch NVN1 pushbuffers.
+
+    agl::GPUMemMgr::createPool sizes a new pool to pool_size = max(align4K(req), min_pool_size)
+    (min_pool_size at [GPUMemMgr + 0x78], 0x4000 in Breath of the Wild) and allocates
+    32 * min(pool_size >> 9, 0x80) + 0x240 bytes of sub-allocator metadata before the 4 KB-aligned
+    pool whenever pool_size - req >= 0x200, against 0x260 bytes (1 node) when slack < 0x200.
+    Compact host records are smaller than Switch NVN1's fixed 16-slot vertex attrib/stream writes
+    (0x2678 vs 0x3e54 on BotW's FldObj_RuinStatueKnight_A-03), turning slack < 0x200 into
+    slack >= 0x200 in the same 0x4000 pool and jumping metadata 0x260 -> 0x640 (+0x3e0 B), which
+    pushes the 4 KB-aligned pool up a page and overflows the model's RSTB resource heap.
+    ModelResource::create allocates this mem_type=1 command pool once right before the model's
+    FrameHeap is sealed (x19 for recording is untouched), so rounding req to pool_size uses zero
+    extra GPU memory and keeps metadata at 0x260 without changing GPUMemPool's lifetime.
+    """
+    alloc_impl = ctx.others['GPUMemBlockBase::allocImpl']
+    if alloc_impl is None or ctx.others['GPUMemMgr::alloc'] is None:
+        return
+    gpumem_got = ctx.address(alloc_impl + 0x2c, alloc_impl + 0x34)
+    assert gpumem_got % 8 == 0
+    site = ctx.base + 0xc1c
+    ctx.site(site, '01f57e92')  # and x1, x8, #0xfffffffffffffffc
+
+    # x8 holds x19 + 0x203; x8, x9, x10 and NZCV are dead before bl GPUMemBlockBase::alloc at +0xc30.
+    start = ctx.here()
+    ctx.emit(0x927ef501)  # and  x1, x8, #~3 (original req_size; kept if mgr is null or single-block mode)
+    ctx.emit(0x913ffc28)  # add  x8, x1, #0xfff
+    ctx.emit(0x9274cd08)  # and  x8, x8, #~0xfff (align4K(req_size))
+    ctx.emit(nso_asm.ADRP(9, ctx.here(), gpumem_got))
+    ctx.emit(nso_asm.LDRX(9, 9, (gpumem_got & 0xfff) // 8))
+    ctx.emit(0xf9400129)  # ldr  x9, [x9] (agl::GPUMemMgr::sInstance)
+    cbz_at = ctx.here()
+    ctx.emit(0xb4000109)  # cbz  x9, done (+32)
+    ctx.emit(0x3942012a)  # ldrb w10, [x9, #0x80] (GPUMemMgr flags)
+    tbnz_at = ctx.here()
+    ctx.emit(0x370000ca)  # tbnz w10, #0, done (+24: single-block pool mode uses align4K(req) + 0x108)
+    ctx.emit(0xf9403d29)  # ldr  x9, [x9, #0x78] (GPUMemMgr min_pool_size)
+    ctx.emit(0x913ffd29)  # add  x9, x9, #0xfff
+    ctx.emit(0x9274cd29)  # and  x9, x9, #~0xfff (align4K(min_pool_size))
+    ctx.emit(0xeb09011f)  # cmp  x8, x9
+    ctx.emit(0x9a898101)  # csel x1, x8, x9, hi (max(align4K(req_size), align4K(min_pool_size)))
+    assert ctx.here() == cbz_at + 32 and ctx.here() == tbnz_at + 24
+    ctx.emit(nso_asm.B(ctx.here(), site + 4))
+    ctx.put(site, [nso_asm.B(site, start)],
+            'gsys::ModelResource::create: round one-shot command pool request to pool size to avoid unused GPUMemMgr free-list metadata')
+
+
 MATCH_STUBS = {'main': [
+    {'name': 'gsys ModelResource command pool request rounded to backing pool size',
+     'size': 0xd6c,
+     'fingerprints': ['9dec09fa1d9b6807a6c4ea1e37e802c5bc5342a359f18543e31b9d8b909cee99'],
+     'stub': gsys_model_cmd_pool_round,
+     'others': {
+         'GPUMemBlockBase::allocImpl': {'size': 0x7c, 'fingerprints': ['2d46d09ee232269116e4c7052a7c1e6d8a7dcb74684caf7b9d17d6bd36a5586a']},
+         'GPUMemMgr::alloc': {'size': 0x2fc, 'fingerprints': ['fa7cdd275d4a39761ffee799722db81ede03e5cf5e76613cfaf1c2c0c8d2ad75']},
+     }},
+    {'name': 'KTGL compressed stream parallel inflate batching',
+     'size': 0x3b8,
+     'fingerprints': ['79a55be4347acec26cd30842488e21ede0edb52068d8f4cf06493df296c2c1dc'],
+     'stub': ktgl_batch_inflate_tasks},
     {'name': 'HAL Basil BaseSystem initialization precedes Info setup',
      'size': 224,
      'fingerprints': ['aaf9960da3bd195612fbdff97c220b53274c9d02fbd997e51b686f27a5c5ce45'],
