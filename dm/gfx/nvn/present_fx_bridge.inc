@@ -11,13 +11,20 @@ static void present_fx_note(id<MTLTexture> up, const NSUInteger r[4], MTLViewpor
     g_fxn_cw = (unsigned)cw; g_fxn_ch = (unsigned)ch; g_fxn_ow = (unsigned)ow; g_fxn_oh = (unsigned)oh; g_fxn_kind = k;
 }
 int mtl_fx_available(void) { return g_q4 && [MTLFXSpatialScalerDescriptor supportsMetal4FX:g_dev]; }
-int mtl_fx_get_mode(void) { return fx_mode(); }
+// The menu is installed once the window exists, before graphics start (front_run). fx_mode() caches its first answer, and asked then, with no Metal 4 queue yet,
+// it answered "no MetalFX spatial scaler" for the whole run, on an M5 Max too. So before the device is decided the menu answers from the setting without caching, and a
+// saved choice becomes the setting itself, as if the app had been started with DM_PRESENT_UPSCALE: the first present, with the queue made, decides.
+static int fx_device_decided(void) { return g_q4 || g_classic; }
+static int fx_setting(void) { const char *e = getenv("DM_PRESENT_UPSCALE"); return e && (!strcmp(e, "metalfx") || !strcmp(e, "1")); }
+int mtl_fx_get_mode(void) { return fx_device_decided() ? fx_mode() : fx_setting(); }
 void mtl_fx_set_mode(int m) {   // main thread (the menu); the present thread picks it up at its next present
+    if (!fx_device_decided()) { setenv("DM_PRESENT_UPSCALE", m ? "metalfx" : "off", 1); MLOG("present upscaling: %s from the start (the Graphics menu's saved choice)", m ? "metalfx" : "off"); return; }
     m = m && mtl_fx_available();
     fx_mode(); g_fx_mode = m;   // fx_mode() first, so its one-time read of DM_PRESENT_UPSCALE cannot overwrite the choice later
     MLOG("present upscaling: %s (Graphics menu)", m ? "metalfx" : "off, bilinear");
 }
 void mtl_fx_status(char *out, size_t n) {
+    if (!fx_device_decided()) { snprintf(out, n, "%s (starting)", fx_setting() ? "MetalFX" : "Bilinear"); return; }
     unsigned cw = g_fxn_cw, ch = g_fxn_ch, ow = g_fxn_ow, oh = g_fxn_oh;
     switch (fx_mode() && !mtl_fx_available() ? -1 : (int)g_fxn_kind) {
     case -1:           snprintf(out, n, "Bilinear (MetalFX is not available on this Mac)"); break;
