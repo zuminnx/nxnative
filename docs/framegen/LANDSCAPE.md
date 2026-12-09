@@ -31,9 +31,9 @@ turning camera), **UI** (UI over a moving scene). Costs are per generated frame 
 | A3 | `fgwarp` + temporal candidates, regional motions, ambiguity test, overlay mask, cut test | A | rows, UI, shimmer | +10 to 30% (`derived`) | all | patent check before upstream | researched | [classical](research/classical-fixes.md) |
 | A4 | `fgwarp` + two-way occlusion, forward splatting, per-pixel refinement | A | figures, streaks | moderate, unknown | all | | researched | [classical](research/classical-fixes.md), [FSR 3](research/fsr3-frame-interpolation.md) |
 | A5 | VideoToolbox frame-rate conversion (Apple's video interpolator) | A | unknown | unknown | all | Apple framework | researched, as a reference to score against | [Apple](research/apple-frameworks.md) |
-| A6 | A learned interpolator (RIFE, IFRNet and others) | A | figures most, rows and UI partly (`assumed`) | a few ms (`assumed`) | all | varies by model | researched, pending the learned-models report | `research/learned-interpolators.md` (coming) |
+| A6 | A learned interpolator: RIFE 4.25-lite first, then IFRNet-S; motion at half resolution | A | figures most; rows and UI partly (`assumed`) | full-resolution RIFE about 0.45 TFLOP a frame, probably too much (`derived`/`assumed`); no Apple timing published | all | MIT (RIFE); IFRNet's weights to confirm | researched | [learned](research/learned-interpolators.md) |
 | A7 | A6 fine-tuned on game frames | A | UI and flat shading, beyond A6 (`assumed`) | as A6 | all, if the training data is general | the owner decides which data a shipped model may come from | idea | |
-| A8 | Hybrid: `fgwarp`'s motion, then a small net to refine and blend | A | between A3 and A6 (`assumed`) | between | all | | idea | |
+| A8 | **Hybrid, Arm NFRU style:** `fgwarp`'s motion makes candidate frames (each real frame warped, plus a zero-motion one); a tiny net at low resolution predicts only per-pixel blend weights | A | rows and UI most, figures least (`assumed`); fails gently: always a blend of real pixels | small (`assumed`); any phase from one motion pass | all | our code, our weights | researched | [products](research/frame-generation-products.md) |
 | B1 | Depth from the host, for occlusion order and small figures | B | figures, streaks | small (one depth copy) | 3D games, by a rule (`assumed`) | | researched | [host signals](research/host-signals.md) |
 | B2 | The UI-free frame from the host: generate the 3D scene only, draw the real UI on top | B | **UI, the save-list rows** | small | no general rule yet: per-game hints behind a switch | | researched | [host signals](research/host-signals.md), [FSR 3](research/fsr3-frame-interpolation.md) |
 | B3 | A small learned model given depth and the UI-free frame | B | all three (`assumed`) | about 3 ms: ANR does 2.8 ms with motion vectors on a base M5 (`reported`) | as B1, B2 | ours to train | idea | [ANR](research/anr-and-fsr4-mac.md) |
@@ -50,8 +50,14 @@ interpolator does not. ANR's pattern applies: **one pass over the pair, then a c
 
 - **A2 is nearly free** and aims at all three failures: the obvious first experiment once eval set v1
   exists.
-- **The best quality** is likely **B3**: a small learned model given depth and the UI-free frame,
-  falling back to the best pictures-only route (A2 to A8) wherever the host signals are missing. Inputs
-  seem to buy more than model size (ANR's 43 KB of weights).
+- **A8, the NFRU-style hybrid, is the most promising pictures-only route:** it keeps `fgwarp`'s motion,
+  adds a tiny learned blend that can fall back to real pixels, runs in our own shaders on the M5's neural
+  accelerators, and gives any phase from one motion pass (240 Hz). Our weights, so the training-data
+  decision is the owner's.
+- **A6 (RIFE 4.25-lite, offline)** tells us how much fully learned motion buys on our frames: the upper
+  bound A8 is measured against. A5 (VideoToolbox) is a free reference opponent.
+- **The best quality overall** is likely **B3 with A8 inside**: the host's depth and UI-free frame, a
+  learned blend, and the pictures-only route as the fallback wherever host signals are missing. Inputs
+  seem to buy more than model size (ANR's 43 KB of weights; every product good at UI takes it separately).
 - Each step is scored against A1 on the same frozen frames, and on Breath of the Wild's set before a fix
   is called general.
