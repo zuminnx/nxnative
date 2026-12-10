@@ -151,6 +151,16 @@ or build work, check `pgrep -fl nagare`: a Nagare benchmark is a measurement, an
 load, so wait for it or ask. When the owner says wait, run nothing. WHY: an orphaned `dmhost` once ran
 for hours beside a Nagare measurement.
 
+**One model loaded into memory, always, on the whole machine.** A model run (an interpolator, a scorer's
+network, a probe, a game) never starts while any other process holds a model, from this project or any
+other of the owner's (Nagare, Kiso, anything). Before every model run, Nagare's four gates
+(`~/Nagare/docs/RUN_GATES.md`): `pgrep` for anything holding a model · `memory_pressure -Q` for headroom ·
+`df -h` · a verified install (for an interpolator, its `interpcheck.py`). If a gate fails, stop and say
+so; never wait beside it or launch alongside. Model runs go through one queue that runs them one at a
+time; subagents write code and download, and never run a model themselves. Never kill or pause another
+project's process: it is the owner's. WHY: on 2026-12-10 three agents' models and a scoring batch ran at
+once, the 64 GB machine went 54 GB into swap, and the owner's other projects' tasks were stopped.
+
 **Game data stays out of git.** Never commit or attach game files, keys, title keys, extracted assets,
 captured frames or weights trained on them, and never print a key. Game sources are on the NAS: mount it
 only when the owner says. WHY: upstream's rule, and the law's.
@@ -190,7 +200,8 @@ they explain; match that. Measurements go in `docs/framegen/`, not in comments. 
 like upstream's is code upstream can take.
 
 **Subagents.** At most 3 at once, unless the owner asks for more. Every spawn gets the branch, the paths,
-and the rules above that apply to its task. WHY: an agent inherits no context.
+and the rules above that apply to its task, including that it never runs a model (One model loaded into
+memory). WHY: an agent inherits no context.
 
 **Task close** (nothing is done until it passes): the diff holds only what was intended · built and
 tested on the final state, exact counts given · every number tagged and its regime given ·
