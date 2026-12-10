@@ -280,6 +280,12 @@ $(B)/t_dualsense_mic: t_dualsense_mic.c ../dualsense_mic_mac.c ../dualsense_mic.
 .PHONY: dualsense-mic
 dualsense-mic: $(B)/t_dualsense_mic
 	$(B)/t_dualsense_mic
+
+$(B)/t_dualsense_light: t_dualsense_light.c ../dualsense_light.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -I.. -o $@ t_dualsense_light.c
+
+dualsense-light: $(B)/t_dualsense_light
+	$(B)/t_dualsense_light
 run: dualsense-mic
 run: $(B)/t_fpslock
 $(B)/t_fpslock: t_fpslock.c ../hle_fpslock.c ../hle.h ../dm.h $(GAME_H) | $(B)
