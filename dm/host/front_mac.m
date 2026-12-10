@@ -502,24 +502,75 @@ static void pad_read(GCExtendedGamepad *g) {
 // DM_BURST (nvn_mtl.m dm_gfx_burst): a DualSense's touchpad click, which no game reads, starts a burst of saved frames. The light bar is red while the burst saves frames
 // and amber while they are still being written to the folder (a NAS over 1 GbE takes about 13 s for 240 frames at 1080p), so a player knows when the next burst will not
 // make the game wait. Its colour is put back afterwards; a pad without a light only starts the burst.
-static void pad_burst_light_wait(GCDeviceLight *l, GCColor *was) {
+// Labels: L3 and R3 pressed together arm a label for the next burst (the light bar flashes purple; pressed again, they disarm it and it flashes white). When that burst has
+// saved its frames, a note box asks what it shows, with the keyboard kept from the game as for the system keyboard's stand-in (front_text_input) and the guest clock frozen
+// as it is there, so typing neither plays the game nor lets its time run. Return saves the note to label.txt in the burst's folder, Escape skips it.
+static void input_modal_begin(void); static void input_modal_end(void);
+static int g_label_armed; static unsigned g_light_flash;   // main thread
+static void pad_light_flash(GCDeviceLight *l, float r, float g, float b) {
+    if (!l) return;
+    GCColor *was = l.color; unsigned gen = ++g_light_flash; l.color = [[GCColor alloc] initWithRed:r green:g blue:b];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 400 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        if (gen == g_light_flash && !dm_gfx_burst_left() && !dm_gfx_burst_writing()) l.color = was;   // a burst started meanwhile owns the light
+    });
+}
+static void burst_label_ask(void) {
+    char dir[1024]; if (!dm_gfx_burst_folder(dir, sizeof dir)) return;
+    NSString *d = @(dir), *name = d.lastPathComponent;
+    input_modal_begin(); dm_touch_set(NULL, 0); guest_clock_freeze_for(2, 1);
+    NSAlert *a = [NSAlert new];
+    a.messageText = [NSString stringWithFormat:@"Label %@", name];
+    a.informativeText = @"What does this burst show? Return saves the note beside its frames; Escape skips it.";
+    [a addButtonWithTitle:@"Save"]; NSButton *skip = [a addButtonWithTitle:@"Skip"]; skip.keyEquivalent = @"\033";
+    NSTextField *f = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 420, 24)];
+    f.placeholderString = @"e.g. criss-crossing between pillars"; a.accessoryView = f; a.window.initialFirstResponder = f;
+    int save = [a runModal] == NSAlertFirstButtonReturn; NSString *note = [f.stringValue stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+    guest_clock_freeze_for(2, 0); input_modal_end();
+    if (!save || !note.length) { LOG("burst label: %s skipped", name.UTF8String); return; }
+    NSISO8601DateFormatter *iso = [NSISO8601DateFormatter new];
+    NSString *line = [NSString stringWithFormat:@"%@\t%@\n", [iso stringFromDate:NSDate.date], note];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{   // the folder may be a NAS: never write it on the main thread
+        NSString *p = [d stringByAppendingPathComponent:@"label.txt"];
+        FILE *fp = fopen(p.UTF8String, "a");
+        int ok = fp && fputs(line.UTF8String, fp) >= 0; if (fp) ok &= fclose(fp) == 0;
+        if (ok) LOG("burst label: %s: %s", name.UTF8String, note.UTF8String); else LOG("[RED] burst label: cannot write %s", p.UTF8String);
+    });
+}
+static void pad_burst_light_wait(GCDeviceLight *l, GCColor *was, int label) {
     if (dm_gfx_burst_left() > 0 || dm_gfx_burst_writing() > 0) {
-        if (dm_gfx_burst_left() == 0) l.color = [[GCColor alloc] initWithRed:1 green:0.55f blue:0];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ pad_burst_light_wait(l, was); }); return;
+        if (dm_gfx_burst_left() == 0) {
+            if (l) l.color = [[GCColor alloc] initWithRed:1 green:0.55f blue:0];
+            if (label) { burst_label_ask(); label = 0; }   // as soon as its frames are saved; the writing goes on meanwhile
+        }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ pad_burst_light_wait(l, was, label); }); return;
     }
-    l.color = was;
+    if (label) burst_label_ask();   // a burst so short its writing ended before this looked
+    if (l) l.color = was;
 }
 static void pad_burst_trigger(GCController *c) {
     if (![c.extendedGamepad isKindOfClass:GCDualSenseGamepad.class]) return;
-    ((GCDualSenseGamepad *)c.extendedGamepad).touchpadButton.pressedChangedHandler = ^(GCControllerButtonInput *b, float v, BOOL down) {
+    GCDualSenseGamepad *g = (GCDualSenseGamepad *)c.extendedGamepad;
+    g.touchpadButton.pressedChangedHandler = ^(GCControllerButtonInput *b, float v, BOOL down) {
         (void)b; (void)v;
         if (down) dispatch_async(dispatch_get_main_queue(), ^{
             GCDeviceLight *l = c.light;
-            if (!dm_gfx_burst(0) || !l) return;
-            GCColor *was = l.color; l.color = [[GCColor alloc] initWithRed:1 green:0 blue:0];
-            pad_burst_light_wait(l, was);
+            if (!dm_gfx_burst(0)) return;
+            int label = g_label_armed; g_label_armed = 0; ++g_light_flash;
+            GCColor *was = l.color; if (l) l.color = [[GCColor alloc] initWithRed:1 green:0 blue:0];
+            pad_burst_light_wait(l, was, label);
         });
     };
+    void (^both)(GCControllerButtonInput *, float, BOOL) = ^(GCControllerButtonInput *b, float v, BOOL down) {
+        (void)b; (void)v;
+        if (!down || !g.leftThumbstickButton.isPressed || !g.rightThumbstickButton.isPressed) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!getenv("DM_BURST")) return;
+            g_label_armed = !g_label_armed;
+            LOG("burst label: %s for the next burst (L3 + R3)", g_label_armed ? "armed" : "disarmed");
+            if (g_label_armed) pad_light_flash(c.light, 0.6f, 0, 1); else pad_light_flash(c.light, 1, 1, 1);
+        });
+    };
+    g.leftThumbstickButton.pressedChangedHandler = both; g.rightThumbstickButton.pressedChangedHandler = both;
 }
 static void pad_keep_system_buttons(GCController *c) {
     pad_burst_trigger(c);
