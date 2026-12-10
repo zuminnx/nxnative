@@ -1,5 +1,6 @@
 // Frame generation (DM_FRAMEGEN, nvn_fg.inc): verifies the unified host shell (snapshot ring >= 3, non-blocking snap_slot_free, counted-tick display link,
-// dedicated owed-frame allocators, drop pause, crops, scaling, and GPU timing) with fgwarp.metal, plus the "stab" quality/sharpness/HUD and "bench" GPU benchmarks.
+// dedicated owed-frame allocators, drop pause, crops, scaling, and GPU timing) with fgwarp.metal, plus the "stab" quality/sharpness/HUD and "bench" GPU benchmarks, and "eval", which runs frames of real play through it for scoring offline.
+#include <dirent.h>
 #define nvn_game_fps nvn_game_fps_mtl_default
 #include "../nvn/nvn_mtl.m"
 #undef nvn_game_fps
@@ -263,10 +264,84 @@ static int bench_case(void) {
     mtl_drain(); return 0;
 }
 
+// "eval <frames dir> <out dir> <parity>": frames of real play through the unchanged fgwarp, for scoring offline (docs/framegen/ROADMAP.md, 2a). The frames are
+// <n>.ppm (P6, 8-bit RGB), consecutive presented frames of one scene. Parity p presents frames p, p+2, p+4, ... as one stream held two ticks each, the way frame
+// generation sees a 30 fps game: after presenting frame j, the generated frame is fgwarp's guess at frame j-1, which the eval set holds out, so every held-out
+// frame is made from its two true neighbours. One parity a run, so no history crosses from one pass to the other. Writes <out>/<j-1>.ppm, and a line
+// "frame<TAB>generated<TAB>GPU ms" a held-out frame to <out>/fgwarp-<parity>.tsv (GPU time is the last one frame generation measured, so it may trail by a frame).
+static uint8_t *ppm_read(const char *path, int *w, int *h) {
+    FILE *f = fopen(path, "rb"); if (!f) return NULL;
+    int maxv = 0; uint8_t *rgba = NULL, *rgb = NULL;
+    if (fscanf(f, "P6 %d %d %d", w, h, &maxv) == 3 && maxv == 255 && fgetc(f) != EOF && *w > 0 && *h > 0) {
+        size_t n = (size_t)*w * (size_t)*h; rgb = malloc(n * 3); rgba = malloc(n * 4);
+        if (rgb && rgba && fread(rgb, 1, n * 3, f) == n * 3) { for (size_t i = 0; i < n; i++) { rgba[4 * i] = rgb[3 * i]; rgba[4 * i + 1] = rgb[3 * i + 1]; rgba[4 * i + 2] = rgb[3 * i + 2]; rgba[4 * i + 3] = 255; } }
+        else { free(rgba); rgba = NULL; }
+    }
+    free(rgb); fclose(f); return rgba;
+}
+static int ppm_write(const char *path, const uint8_t *px, int w, int h, int bgra) {
+    FILE *f = fopen(path, "wb"); if (!f) return 0;
+    uint8_t *line = malloc((size_t)w * 3); int ok = line && fprintf(f, "P6\n%d %d\n255\n", w, h) > 0;
+    for (int y = 0; ok && y < h; y++) {
+        const uint8_t *r = px + (size_t)y * w * 4;
+        for (int x = 0; x < w; x++) { line[3 * x] = r[4 * x + (bgra ? 2 : 0)]; line[3 * x + 1] = r[4 * x + 1]; line[3 * x + 2] = r[4 * x + (bgra ? 0 : 2)]; }
+        ok = fwrite(line, 1, (size_t)w * 3, f) == (size_t)w * 3;
+    }
+    free(line); return fclose(f) == 0 && ok;
+}
+static tex_t eval_tex(const uint8_t *rgba, int i) {
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:(NSUInteger)g_sw height:(NSUInteger)g_sh mipmapped:NO];
+    d.storageMode = MTLStorageModeShared; d.usage = MTLTextureUsageShaderRead; id<MTLTexture> mt = [g_dev newTextureWithDescriptor:d];
+    [mt replaceRegion:MTLRegionMake2D(0, 0, (NSUInteger)g_sw, (NSUInteger)g_sh) mipmapLevel:0 withBytes:rgba bytesPerRow:(NSUInteger)g_sw * 4];
+    tex_t t = {.magic=MAGIC('T','E','X',0), .serial=97001+(uint64_t)i}; t.d.width = (uint32_t)g_sw; t.d.height = (uint32_t)g_sh; t.d.depth = t.d.levels = t.d.samples = 1;
+    t.d.target = NVN_TEXTURE_TARGET_2D; t.d.format = NVN_FORMAT_RGBA8; serial_put(t.serial, mt); res_add(mt); res_commit(); return t;
+}
+static int eval_cmp(const void *a, const void *b) { int x = *(const int *)a, y = *(const int *)b; return (x > y) - (x < y); }
+static int eval_case(int argc, char **argv) {
+    if (argc < 5) { fprintf(stderr, "usage: t_framegen eval <frames dir> <out dir> <parity 0 or 1>\n"); return 2; }
+    const char *in = argv[2], *out = argv[3]; int parity = atoi(argv[4]) & 1;
+    static int fr[4096]; int n = 0;
+    DIR *dir = opendir(in); if (!dir) { fprintf(stderr, "eval: cannot open %s\n", in); return 2; }
+    for (struct dirent *e; (e = readdir(dir)) && n < 4096;) { char *dot = strrchr(e->d_name, '.'); if (dot && !strcmp(dot, ".ppm") && e->d_name[0] >= '0' && e->d_name[0] <= '9') fr[n++] = atoi(e->d_name); }
+    closedir(dir); qsort(fr, (size_t)n, sizeof *fr, eval_cmp);
+    if (n < 3) { fprintf(stderr, "eval: %s holds %d frames, at least 3 needed\n", in, n); return 2; }
+    for (int i = 1; i < n; i++) if (fr[i] != fr[i - 1] + 1) { fprintf(stderr, "eval: frames %d and %d are not consecutive\n", fr[i - 1], fr[i]); return 2; }
+    char path[2048]; snprintf(path, sizeof path, "%s/%d.ppm", in, fr[0]);
+    uint8_t *first = ppm_read(path, &g_sw, &g_sh); if (!first) { fprintf(stderr, "eval: cannot read %s as an 8-bit P6 PPM\n", path); return 2; }
+    free(first);
+    setenv("DM_FRAMEGEN", "1", 1); setenv("DM_PRESENT_SNAP", "1", 1); setenv("DM_PRESENT_HZ", "0", 1); setenv("DM_PRESENT_LINK", "0", 1);
+    mtl_init();
+    g_test_layer = [CAMetalLayer layer]; g_test_layer.device = g_dev; g_test_layer.drawableSize = CGSizeMake(g_sw, g_sh); g_test_layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+    mtl_present_screen(g_sw, g_sh); mtl_present_layer(g_sw, g_sh);
+    mkdir(out, 0755); snprintf(path, sizeof path, "%s/fgwarp-%d.tsv", out, parity);
+    FILE *tsv = fopen(path, "w"); if (!tsv) { fprintf(stderr, "eval: cannot write %s\n", path); return 2; }
+    fprintf(tsv, "frame\tgenerated\tgpu_ms\n");
+    int made = 0, missing = 0;
+    for (int i = parity; i < n; i += 2) {
+        int w = 0, h = 0; snprintf(path, sizeof path, "%s/%d.ppm", in, fr[i]);
+        uint8_t *px = ppm_read(path, &w, &h);
+        if (!px || w != g_sw || h != g_sh) { fprintf(stderr, "eval: %s is unreadable or not %dx%d\n", path, g_sw, g_sh); free(px); fclose(tsv); return 2; }
+        tex_t t = eval_tex(px, fr[i]); free(px);
+        present_enqueue(&t, 1 / 30.0, NULL, 0, 0, NULL); mtl_present_flush(); copied();
+        if (i < parity + 2) continue;   // the first present of a pass has no earlier frame to generate from
+        int k = last_slot(), held = fr[i - 1];
+        if (!g_snap[k].gen_ok || !g_snap[k].gen) { fprintf(tsv, "%d\t0\t\n", held); missing++; continue; }
+        id<MTLTexture> gt = g_snap[k].gen;
+        int bgra = gt.pixelFormat == MTLPixelFormatBGRA8Unorm || gt.pixelFormat == MTLPixelFormatBGRA8Unorm_sRGB;
+        uint8_t *g = sb_read(gt); snprintf(path, sizeof path, "%s/%d.ppm", out, held);
+        if (!ppm_write(path, g, g_sw, g_sh, bgra)) { fprintf(stderr, "eval: cannot write %s\n", path); free(g); fclose(tsv); return 2; }
+        free(g); fprintf(tsv, "%d\t1\t%.3f\n", held, g_fg_gpu_last * 1e3); made++;
+    }
+    fclose(tsv);
+    printf("eval %s parity %d: %d frames generated, %d not generated (%dx%d)\n", in, parity, made, missing, g_sw, g_sh);
+    mtl_drain(); return 0;
+}
+
 int main(int argc, char **argv) { @autoreleasepool {
     if (argc > 1 && !strcmp(argv[1], "size")) return size_case();
     if (argc > 1 && !strcmp(argv[1], "stab")) return stab_case();
     if (argc > 1 && !strcmp(argv[1], "bench")) return bench_case();
+    if (argc > 1 && !strcmp(argv[1], "eval")) return eval_case(argc, argv);
     alarm(90); if (setvbuf(stdout, NULL, _IONBF, 0)) return 2;
     setenv("DM_FRAMEGEN", "1", 1); setenv("DM_PRESENT_SNAP", "1", 1); setenv("DM_PRESENT_HZ", "0", 1); setenv("DM_PRESENT_LINK", "0", 1);
     mtl_init();
