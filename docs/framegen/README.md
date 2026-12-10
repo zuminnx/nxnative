@@ -28,7 +28,7 @@ and generating it from its two neighbours, 118 held-out frames a scene.
 | `fgwarp` GPU time per generated frame (before upstream's `d70a4b7`; to be measured again) | 3.25 ms p50, about 3.7 ms p95 | measured | M5 Max · Fire Emblem: Three Houses (010055D009F78000), first 70 s after launch · 1920x1080 · 120 Hz link (`DM_PRESENT_LINK=2`) · 60 fps game · windowed · 2026-12-07 |
 | Generated frames shown in that run | 1800; history reset 0 times; about 11 presents shown without their generated frame because they arrived late | measured | same run |
 | `fgwarp` GPU time per generated frame, offline on eval set v1 | 2.25 ms p50, 4.54 ms p95, 5.77 ms max | measured | M5 Max · eval set v1 (19 scenes, 2,242 held-out frames, all generated) · 1920x1080 · `t_framegen eval`, fgwarp alone on the GPU, no game · after upstream's `d70a4b7` · 2026-12-10. `01-walk` (5.52 p50, run first) and `06-menu` (4.33) stand out: possibly a cold GPU for the first (`assumed`) |
-| `fgwarp` quality on the eval set | not measured yet | | |
+| `fgwarp` quality on eval set v1: FLIP (lower is better), mean and worst 5 % a scene | 0.0868 mean; 0.1970 worst 5 % (mean over scenes); LPIPS 0.1384; PSNR 29.18 dB; SSIM 0.8115; flicker 0.0732. Showing the previous frame again: FLIP 0.1708; a 50/50 blend: 0.1532 | measured | M5 Max · eval set v1 (19 scenes, 2,242 held-out frames, each from its neighbours 1/30 s apart) · 1920x1080 · fgwarp after upstream's `d70a4b7`, offline (`t_framegen eval`) · Nakawari `tools/score.py` (`1924d0d`) · 2026-12-10. Per scene: [the 2b record](experiments/2026-12-10-2b-fgwarp-baseline.md) |
 
 ## Experiments
 
@@ -40,3 +40,4 @@ sentence.
 | [1a: repeatability](experiments/2026-12-10-1a-repeatability.md) | Fire Emblem: Three Houses is not repeatable under `DM_DETCLOCK`: its threads run on host time, so runs part by frame 246 to 300. Captures are made once and frozen by hash. |
 | [A/B by eye: upstream's anti-aliased `fgwarp`](experiments/2026-12-10-ab-upstream-antialias.md) | Upstream's `d70a4b7` does not fix the save file list scroll in Fire Emblem: Three Houses at 60 -> 120; the owner saw the same breakup. |
 | [1b and 1c: capturing real play](experiments/2026-12-10-1b-capturing-real-play.md) | Scripted input and replays cannot reach the same moments twice, so frames are saved in bursts during the owner's own play; eval set v1 is 19 scenes captured that way. |
+| [2b: fgwarp's quality on eval set v1](experiments/2026-12-10-2b-fgwarp-baseline.md) | fgwarp halves the error of repeating the previous frame and beats a 50/50 blend overall, but its worst frames are worse than the blend's in three scenes (near-still texture and HUD text, a spell, a camera cut); its hardest failures are scrolling text rows and cuts |

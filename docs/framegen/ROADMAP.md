@@ -111,6 +111,27 @@ with Fire Emblem: Three Houses beyond the 60 -> 120 path.
   frames; an error heatmap per frame; and a flicker score (how much the error jumps between consecutive
   generated frames, which a player sees as shimmer).
 - **Done when:** the `fgwarp` baseline is in `README.md`, tagged `measured` with its regime.
+- **Done, 2026-12-10:** Nakawari `tools/score.py` and `tools/compare.py`, checked by `tools/scorecheck.py`;
+  the baseline is in `README.md` and [the 2b record](experiments/2026-12-10-2b-fgwarp-baseline.md).
+
+### The win rule (approved by the owner, 2026-12-10)
+
+What has to be true before a candidate counts as better than `fgwarp`. Fixed before any candidate was
+scored, so it cannot be bent to fit one; `tools/compare.py` computes it.
+
+1. **The scores.** Every held-out frame is compared with the real one by FLIP (the deciding score) and
+   LPIPS; PSNR and SSIM are recorded beside them.
+2. **Better overall, beyond chance.** The mean of (candidate − `fgwarp`) FLIP per frame favours the
+   candidate, with a 95 % bootstrap interval that excludes zero. The bootstrap resamples scenes, then
+   frames within each picked scene, so one lucky scene cannot carry it. LPIPS's mean difference must
+   favour the candidate too.
+3. **Never worse on hard frames.** In every scene, the candidate's worst 5 % of frames are not worse
+   than `fgwarp`'s by more than 2 % (FLIP).
+4. **No more flicker** than `fgwarp`.
+5. **Cost reported, judged at step 4:** GPU time p50 and p95 at 1080p, against the game's own.
+6. **Two more gates before shipping:** the owner's in-game check on the 240 Hz screen decides, and a fix
+   is called general only once the second game's set agrees.
+7. **Inconclusive means `fgwarp` stays.**
 
 ### 2c. Failure catalogue
 
