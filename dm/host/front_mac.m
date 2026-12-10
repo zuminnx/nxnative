@@ -524,8 +524,10 @@ static void burst_label_ask(void) {
     [a addButtonWithTitle:@"Save"]; NSButton *skip = [a addButtonWithTitle:@"Skip"]; skip.keyEquivalent = @"\033";
     NSTextField *f = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 420, 24)];
     f.placeholderString = @"e.g. criss-crossing between pillars"; a.accessoryView = f; a.window.initialFirstResponder = f;
+    LOG("burst label: box open for %s", name.UTF8String);
     int save = [a runModal] == NSAlertFirstButtonReturn; NSString *note = [f.stringValue stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
     guest_clock_freeze_for(2, 0); input_modal_end();
+    LOG("burst label: box closed (%s); game window key %d, app active %d", save ? "save" : "skip", g_win ? (int)g_win.isKeyWindow : -1, (int)NSApp.isActive);
     if (!save || !note.length) { LOG("burst label: %s skipped", name.UTF8String); return; }
     NSISO8601DateFormatter *iso = [NSISO8601DateFormatter new];
     NSString *line = [NSString stringWithFormat:@"%@\t%@\n", [iso stringFromDate:NSDate.date], note];
@@ -546,17 +548,21 @@ static void pad_burst_light_wait(GCDeviceLight *l, GCColor *was, int label) {
     }
     if (label) burst_label_ask();   // a burst so short its writing ended before this looked
     if (l) l.color = was;
+    LOG("burst: light restored, reads back r %.2f g %.2f b %.2f", l.color.red, l.color.green, l.color.blue);
 }
 static void pad_burst_trigger(GCController *c) {
     if (![c.extendedGamepad isKindOfClass:GCDualSenseGamepad.class]) return;
     GCDualSenseGamepad *g = (GCDualSenseGamepad *)c.extendedGamepad;
     g.touchpadButton.pressedChangedHandler = ^(GCControllerButtonInput *b, float v, BOOL down) {
         (void)b; (void)v;
+        if (down) LOG("burst: touchpad pressed (left %d, writing %d)", dm_gfx_burst_left(), dm_gfx_burst_writing());
         if (down) dispatch_async(dispatch_get_main_queue(), ^{
             GCDeviceLight *l = c.light;
+            LOG("burst: touchpad on the main thread, light %s", l ? "present" : "absent");
             if (!dm_gfx_burst(0)) return;
             int label = g_label_armed; g_label_armed = 0; ++g_light_flash;
             GCColor *was = l.color; if (l) l.color = [[GCColor alloc] initWithRed:1 green:0 blue:0];
+            LOG("burst: light set red, reads back r %.2f g %.2f b %.2f (was r %.2f g %.2f b %.2f)%s", l.color.red, l.color.green, l.color.blue, was.red, was.green, was.blue, label ? ", label armed" : "");
             pad_burst_light_wait(l, was, label);
         });
     };
