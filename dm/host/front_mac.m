@@ -555,15 +555,23 @@ static void pad_burst_trigger(GCController *c) {
     GCDualSenseGamepad *g = (GCDualSenseGamepad *)c.extendedGamepad;
     g.touchpadButton.pressedChangedHandler = ^(GCControllerButtonInput *b, float v, BOOL down) {
         (void)b; (void)v;
-        if (down) LOG("burst: touchpad pressed (left %d, writing %d)", dm_gfx_burst_left(), dm_gfx_burst_writing());
-        if (down) dispatch_async(dispatch_get_main_queue(), ^{
+        if (!down) return;
+        LOG("burst: touchpad pressed (left %d, writing %d)", dm_gfx_burst_left(), dm_gfx_burst_writing());
+        // dm_gfx_burst makes the burst's folder, on a NAS that can hang a mkdir while its link drops: it runs on a queue of its
+        // own, so a hang there stops bursts, not the controller's buttons, the light or the note box (a press meanwhile is refused)
+        static dispatch_queue_t starter; static dispatch_once_t once; static _Atomic int starting;
+        dispatch_once(&once, ^{ starter = dispatch_queue_create("dm.burst.start", DISPATCH_QUEUE_SERIAL); });
+        if (atomic_exchange(&starting, 1)) { LOG("[RED] burst: the last start is still making its folder (the NAS may be gone); this press is ignored"); return; }
+        dispatch_async(starter, ^{
+            int started = dm_gfx_burst(0); atomic_store(&starting, 0);
+            if (started) dispatch_async(dispatch_get_main_queue(), ^{
             GCDeviceLight *l = c.light;
-            LOG("burst: touchpad on the main thread, light %s", l ? "present" : "absent");
-            if (!dm_gfx_burst(0)) return;
+            LOG("burst: started, light %s", l ? "present" : "absent");
             int label = g_label_armed; g_label_armed = 0; ++g_light_flash;
             GCColor *was = l.color; if (l) l.color = [[GCColor alloc] initWithRed:1 green:0 blue:0];
             LOG("burst: light set red, reads back r %.2f g %.2f b %.2f (was r %.2f g %.2f b %.2f)%s", l.color.red, l.color.green, l.color.blue, was.red, was.green, was.blue, label ? ", label armed" : "");
             pad_burst_light_wait(l, was, label);
+            });
         });
     };
     void (^both)(GCControllerButtonInput *, float, BOOL) = ^(GCControllerButtonInput *b, float v, BOOL down) {
