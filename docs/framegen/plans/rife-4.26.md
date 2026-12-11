@@ -5,6 +5,20 @@ from a PyTorch model scored offline to a hand-written Metal 4 synthesizer inside
 split screen puts it beside `fgwarp`, and the levers below go after its weak points. The steps and their *Done when*
 also appear in `ROADMAP.md` step 4; this file holds the reasoning and the detail.
 
+**Its role, decided by the owner on 2026-12-11: the teacher and the quality bar, not the model to ship.**
+- RIFE 4.26 is ported first, at 1080p on the M5 Max. That proves the Metal pipeline, and gives the in-game split
+  screen against `fgwarp`.
+- **The model to ship is a smaller student**, trained from 4.26 and on the lab's captures (never the eval set). It
+  must meet the speed budget: **1 ms per generated 1080p frame on the M5 Max and 4 ms on the M4 Pro, measured in the
+  game.**
+- **Why:** at full motion resolution 4.26's peak floor is 1.95 ms at 1080p, 3.43 ms at 1440p and 7.25 ms at 4K on the
+  M5 Max, and 12.5 ms on the M4 Pro at 1080p. A real port lands above its floor. LSFG is reported at about 0.5 to
+  1.1 ms per generated frame ([anatomy](../research/rife-4.26-anatomy.md)).
+- **RIFE's own half-resolution motion is no way out:** it invents motion in still pictures
+  ([experiment](../experiments/2026-12-11-rife-half-res-motion.md)).
+- A RIFE-shaped student at half the width has a floor of 1.15 ms on the Max and 4.9 ms on the M4 Pro (`derived`).
+  It uses the same operations, so every kernel and check built for 4.26 serves it.
+
 **Inducted does not mean it won.** RIFE 4.26 fails the win rule on one scene (below), so `fgwarp` stays the default
 and the fallback everywhere. Nothing here changes `DM_FRAMEGEN`'s behaviour unless a new setting asks for it. Shipping
 RIFE, or making it a default, is the owner's call, at the end, from the in-game check.

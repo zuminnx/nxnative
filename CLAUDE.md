@@ -243,6 +243,7 @@ outcome-first report.
 | A fork of nxnative, not a new repo | Upstream moves fast; a separate repo would fall behind in days, and the work is meant to go back upstream |
 | `fgwarp` stays as the baseline and fallback | It runs on every Metal 4 device today; a candidate must beat it, measured, to replace it anywhere |
 | The ML lab lives outside this repo | Captured frames and weights trained on them are extracted from games |
+| RIFE 4.26 is the teacher and quality bar; a smaller student trained from it is the model to ship, within 1 ms per generated 1080p frame on the M5 Max and 4 ms on the M4 Pro, measured in the game (2026-12-11) | 4.26's floor at 1440p and 4K, and on the M4 Pro, is beyond a frame's budget, and speed is a requirement, not a nicety (`docs/framegen/plans/rife-4.26.md`) |
 | RIFE 4.26 is the learned candidate (2026-12-11) | Second-best LPIPS of 29 on v1, and better than `fgwarp` on the hard frames of 18 of 19 scenes, at a cost that can be ported; MIT code and weights (`docs/framegen/plans/rife-4.26.md`) |
 | A learned synthesizer runs as hand-written Metal 4 compute and tensor operations (2026-12-11) | The most control over cost and timing, in upstream's own form; Core ML and the machine learning encoder were the alternatives |
 
