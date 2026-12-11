@@ -143,3 +143,27 @@ This gives two separate kinds of lever:
 - **The padding.** Padding to a multiple of 64 (1088 rows) is enough for the network's strides, and cuts the work by
   5.6 % (1.84 ms floor). It changes the bottom rows' output, so it is a new-bits change for the owner to approve.
 - **The game's own GPU time on the same frame**, which the budget has to share. That is P5.
+
+## Smaller chips
+
+`tools/rife_floor.py --model … --scale …`, 2x at 1920x1152, half precision, peak floor a generated frame (`derived`).
+- **The M5 Max and M4 Pro** rest on Nagare's constants.
+- **The base M5, an M1 iPad and the A17 Pro** rest on recalled specifications and on rates scaled by GPU cores,
+  so their rows are `assumed` until a device is measured.
+
+`scale 0.5` is RIFE's own setting. It runs every flow block at half the resolution, with the same weights; the
+encoder and the final warp and blend stay at full size.
+
+| Machine | 4.26 | 4.26, scale 0.5 | 4.25 lite | 4.25 lite, scale 0.5 | 4.22 lite |
+|---|---|---|---|---|---|
+| M5 Max | 1.95 ms | 0.83 ms | 1.78 ms | 0.78 ms | 2.15 ms |
+| M4 Pro | 12.51 ms | 4.08 ms | 10.86 ms | 3.71 ms | 14.33 ms |
+| M5, 10-core GPU (`assumed`) | 7.68 ms | 3.17 ms | 7.01 ms | 3.01 ms | 8.51 ms |
+| M1 iPad (`assumed`) | 37.2 ms | 12.7 ms | 32.4 ms | 11.6 ms | 42.4 ms |
+| A17 Pro (`assumed`) | 46.4 ms | 16.0 ms | 40.5 ms | 14.6 ms | 52.9 ms |
+
+- **The lite networks are not the answer for small chips.**
+  - 4.25 lite is 4.26 with 24 channels where 4.26 has 32 in the finest block, and saves 9 to 13 %.
+  - 4.22 lite costs more, because its finest block (32 channels) works at full size.
+- **Motion at half resolution cuts the floor by 2.4 to 3 times.** Its quality on eval set v1 is not measured yet.
+- **The floor is a lower bound.** A port reaches some fraction of it, measured in P2 and P4.
