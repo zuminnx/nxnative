@@ -14,6 +14,10 @@ also appear in `ROADMAP.md` step 4; this file holds the reasoning and the detail
 - **Why:** at full motion resolution 4.26's peak floor is 1.95 ms at 1080p, 3.43 ms at 1440p and 7.25 ms at 4K on the
   M5 Max, and 12.5 ms on the M4 Pro at 1080p. A real port lands above its floor. LSFG is reported at about 0.5 to
   1.1 ms per generated frame ([anatomy](../research/rife-4.26-anatomy.md)).
+- **The generator already runs at the game's own size,** before the present's spatial upscale
+  (`fg_shown_size` in `nvn_fg.inc` only ever shrinks the snapshot). Most Switch games draw at 720p to 1080p, so 1080p
+  is the budget's yardstick. Larger sizes reach it only through `DM_RENDER_SCALE`, or from Switch 2 games whose DLSS
+  outputs 4K.
 - **RIFE's own half-resolution motion is no way out:** it invents motion in still pictures
   ([experiment](../experiments/2026-12-11-rife-half-res-motion.md)).
 - A RIFE-shaped student at half the width has a floor of 1.15 ms on the Max and 4.9 ms on the M4 Pro (`derived`).
