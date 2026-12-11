@@ -91,7 +91,11 @@ with Fire Emblem: Three Houses beyond the 60 -> 120 path.
 - **Done when:** a handful of scenes from it are captured and frozen the same way as v1 (a set of its own,
   scored beside v1, never mixed into it).
 - **Progress, 2026-12-10:** 131 bursts captured in the owner's play, packed losslessly and verified, with 37 of
-  them labelled (Nakawari `docs/datasets.md`). The frozen set is not picked yet.
+  them labelled (Nakawari `docs/datasets.md`).
+- **Done, 2026-12-11:** BotW eval set v1 frozen by the owner, 10 bursts of 240 frames, one or more per tagged class
+  (battle, water, UI over motion, fade/cut, a still landscape, fog, fast camera, particles, foliage), with a hash of
+  every frame (Nakawari `sets/botw-eval-v1.tsv`). Bursts within 60 s of an eval burst in the same session are a guard
+  band, kept out of training as well, leaving 108 bursts to train on.
 
 ## 2. Baseline and failure catalogue
 
