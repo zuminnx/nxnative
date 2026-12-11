@@ -97,6 +97,17 @@ with Fire Emblem: Three Houses beyond the 60 -> 120 path.
   every frame (Nakawari `sets/botw-eval-v1.tsv`). Bursts within 60 s of an eval burst in the same session are a guard
   band, kept out of training as well, leaving 108 bursts to train on.
 
+### 1f. Eval sets at other sizes (can run alongside step 2)
+
+The learned synthesizer is meant to work at any size, with one set of weights (the owner's decision, 2026-12-11:
+mixed resolutions in training, with scale augmentation; Nakawari `docs/plans/2026-12-11-student.md` § Resolution).
+v1 and BotW v1 are both 1920x1080, so a claim about any other size would be untested.
+
+- A 1440p set and a 4K set, frozen from the exos PC's recordings, and a 720p set from a game that renders at 720p,
+  each frozen before any training on that game's footage, scored beside v1 and never mixed into it.
+- **Done when:** the three sets are frozen, and step 3's table reports every candidate on them as well, with its GPU
+  time at each size.
+
 ## 2. Baseline and failure catalogue
 
 ### 2a. Run `fgwarp` offline
