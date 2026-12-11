@@ -22,6 +22,15 @@ off). Kept in the ML lab: `sets/fe3h-eval-v1.tsv` lists the scenes and the frame
 (`edbe3b1789c9922dabc40747a7a119a47467e5a27a917c0ad82e570ef587a9a2`). Scored by holding out each frame
 and generating it from its two neighbours, 118 held-out frames a scene.
 
+## Capture
+
+- **`DM_BURST`:** a controller press saves the next presented frames (240 on the capture apps) as PPMs; the eval sets
+  come from these.
+- **`DM_RECORD` (2026-12-11):** every real presented frame of a session, raw, in one-minute segments with a sidecar
+  of each frame's timing and every gap, for long recordings of play. The present never waits for it, and it refuses
+  to run with frame generation on. Nakawari encodes the segments to FFV1 behind the game (its
+  `docs/plans/2026-12-11-recording.md`). GPU test: `make -C dm/gfx/tests GAME=<title ID> check_t_record`.
+
 ## Baselines
 
 | What | Number | Tag | Regime |

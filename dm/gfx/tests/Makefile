@@ -537,12 +537,23 @@ t_gpu_lost: $(OBJ_DIR)/t/t_gpu_lost.m.o $(OBJ_DIR)/t/t_gpu_lost_front.c.o $(MTL_
 check_t_gpu_lost: RUN_ENV = MTL_DEBUG_LAYER=1
 t_present_snap: $(OBJ_DIR)/t/t_present_snap.m.o $(MTL_T_NOHLE_OBJ)
 	clang $(CFLAGS) -fobjc-arc -o $@ $^ $(FW)
+t_record: $(OBJ_DIR)/t/t_record.m.o $(MTL_T_NOHLE_OBJ)
+	clang $(CFLAGS) -fobjc-arc -o $@ $^ $(FW)
 t_framegen: $(OBJ_DIR)/t/t_framegen.m.o $(MTL_T_NOHLE_OBJ)
 	clang $(CFLAGS) -fobjc-arc -o $@ $^ $(FW)
 .PHONY: check_t_framegen
 check_t_framegen: t_framegen
 	MTL_DEBUG_LAYER=1 ./t_framegen
 	MTL_DEBUG_LAYER=1 ./t_framegen size
+.PHONY: check_t_record
+check_t_record: t_record
+	MTL_DEBUG_LAYER=1 DM_NVN_ENC_THREAD=0 ./t_record frames
+	MTL_DEBUG_LAYER=1 DM_NVN_ENC_THREAD=1 ./t_record frames
+	MTL_DEBUG_LAYER=1 ./t_record crop
+	MTL_DEBUG_LAYER=1 DM_NVN_ENC_THREAD=0 ./t_record gap
+	MTL_DEBUG_LAYER=1 DM_NVN_ENC_THREAD=1 ./t_record gap
+	MTL_DEBUG_LAYER=1 ./t_record framegen
+	MTL_DEBUG_LAYER=1 ./t_record full
 .PHONY: check_t_present_snap
 check_t_present_snap: t_present_snap
 	DM_NVN_ENC_THREAD=1 MTL_DEBUG_LAYER=1 ./t_present_snap suspend
