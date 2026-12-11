@@ -30309,6 +30309,46 @@ void dm_gfx_shot_at(long k, const char *path) {
 // A burst's frames are written after it ends (shot_ppm's queue): g_ppm_pending counts frames not yet written, so the front end shows the folder still being written to,
 // and g_ppm_waits counts presents that waited for room in that queue, which a burst started before the last one was written can cause on a slow folder.
 static _Atomic int g_burst_left, g_ppm_pending, g_ppm_waits; static char g_burst_path[1024], g_burst_dir[960]; static int g_burst_seq, g_burst_waits0;
+static int fg_on(void); int mtl_link_rate(void);
+static void burst_json_str(FILE *f, const char *s) {   // a JSON string, or null for an unset setting
+    if (!s) { fputs("null", f); return; }
+    fputc('"', f);
+    for (; *s; s++) { if (*s == '"' || *s == '\\') fputc('\\', f); if ((unsigned char)*s >= 0x20) fputc(*s, f); }
+    fputc('"', f);
+}
+// <burst>/capture.json: how the burst was made, written when it starts, so a frame can always be traced to the build, the machine and the settings that drew it (the
+// frames alone cannot say whether frame generation was on or the game ran at a reduced render scale). "run" is the same for every burst of one launch of the app. The
+// settings are the ones that change the saved pixels or their timing; the frames are the game's window texture, before the present's upscaling (DM_PRESENT_UPSCALE), unless
+// DM_NVN_SHOT_OUT is set. "folder_at_capture" keeps the folder's first name, which a later move (merge_local_bursts.py) may change. A folder that holds
+// fewer frames than its capture.json lists did not finish.
+static void burst_write_capture(const char *dir, int seq, int frames) {
+    static char run[48];
+    char when[32]; time_t now = time(NULL); struct tm tm; localtime_r(&now, &tm); strftime(when, sizeof when, "%Y-%m-%dT%H:%M:%S%z", &tm);
+    if (!run[0]) snprintf(run, sizeof run, "%s-%d", when, (int)getpid());
+    char path[1024]; snprintf(path, sizeof path, "%s/capture.json", dir);
+    FILE *f = fopen(path, "w");
+    if (!f) { MLOG("[RED] burst %d: cannot write %s", seq, path); return; }
+    char model[64] = "", chip[96] = "", os[32] = ""; size_t n;
+    n = sizeof model; sysctlbyname("hw.model", model, &n, NULL, 0);
+    n = sizeof chip; sysctlbyname("machdep.cpu.brand_string", chip, &n, NULL, 0);
+    n = sizeof os; sysctlbyname("kern.osversion", os, &n, NULL, 0);
+    NSString *commit = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"DMCommit"];   // pack_app.py's stamp, as main.c logs it; a dmhost run outside an app has none
+    fprintf(f, "{\n \"format\": 1,\n \"title_id\": "); burst_json_str(f, DM_GAME_ID);
+    fprintf(f, ",\n \"main_build\": "); burst_json_str(f, dm_main_build());
+    fprintf(f, ",\n \"app_commit\": "); burst_json_str(f, [commit isKindOfClass:NSString.class] ? commit.UTF8String : NULL);
+    fprintf(f, ",\n \"shader_chain\": "); burst_json_str(f, DMSH_CHAIN);
+    fprintf(f, ",\n \"machine\": "); burst_json_str(f, model);
+    fprintf(f, ",\n \"chip\": "); burst_json_str(f, chip);
+    fprintf(f, ",\n \"os_build\": "); burst_json_str(f, os);
+    fprintf(f, ",\n \"run\": "); burst_json_str(f, run);
+    fprintf(f, ",\n \"folder_at_capture\": \"burst-%03d\",\n \"started\": ", seq); burst_json_str(f, when);
+    fprintf(f, ",\n \"frames\": %d,\n \"frame_generation\": %d,\n \"link_hz\": %d,\n \"settings\": {", frames, fg_on(), mtl_link_rate());
+    static const char *const keys[] = {"DM_FRAMEGEN", "DM_FRAMEGEN_SCALE", "DM_PRESENT_LINK", "DM_RENDER_SCALE", "DM_DYNAMIC_RESOLUTION", "DM_DISPLAY_RES", "DM_GFX_SCALE",
+                                       "DM_HDR", "DM_FPS", "DM_FPS_TARGET", "DM_NVN_ANISO", "DM_PRESENT_UPSCALE", "DM_NVN_SHOT_OUT"};
+    for (unsigned i = 0; i < sizeof keys / sizeof *keys; i++) { fprintf(f, "%s\n  \"%s\": ", i ? "," : "", keys[i]); burst_json_str(f, getenv(keys[i])); }
+    fprintf(f, "\n }\n}\n");
+    if (fclose(f)) MLOG("[RED] burst %d: cannot write %s", seq, path);
+}
 int dm_gfx_burst(int frames) {
     const char *dir = getenv("DM_BURST");
     if (!dir || !*dir) { static int once; if (!once++) MLOG("burst: DM_BURST names no folder, so there is nothing to start"); return 0; }
@@ -30324,6 +30364,7 @@ int dm_gfx_burst(int frames) {
     if (atomic_load(&g_ppm_pending) > 0) MLOG("burst %d: %d frames of the last burst are still being written, so the game may wait for room", g_burst_seq + 1, atomic_load(&g_ppm_pending));
     snprintf(g_burst_path, sizeof g_burst_path, "%s/%%d.ppm", d); snprintf(g_burst_dir, sizeof g_burst_dir, "%s", d);
     MLOG("burst %d: the next %d presented frames → %s", g_burst_seq, frames, d);
+    burst_write_capture(d, g_burst_seq, frames);
     g_burst_waits0 = atomic_load(&g_ppm_waits);
     atomic_store(&g_burst_left, frames);
     return frames;
