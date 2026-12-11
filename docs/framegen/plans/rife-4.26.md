@@ -40,7 +40,7 @@ All `measured` on v1, unless tagged otherwise.
 | W4 | **Near-still repeating texture with HUD text** | `13-shelves`: its worst frames are no better than `fgwarp`'s (-0.7 %). | L2 |
 | W5 | **Small figures under a turning camera, and fast turns** | `04-small-figures`, `11-spin` and `12-sky` have the highest error after W1 and W2 (FLIP 0.097 to 0.109), though all beat `fgwarp`. | L3, L4 |
 | W6 | **Cost** | 61 ms p50 and 66 ms p95 in PyTorch, against `fgwarp`'s 2.25 ms and 4.54 ms (M5 Max). The PyTorch time is only an upper bound for a Metal port. | Port, L6 |
-| W7 | **Each phase is a full run** | `t` is fed into every one of the network's four blocks, so 240 Hz (phases 1/4, 1/2 and 3/4) costs three full runs per real frame. Only the small feature encoder (`Head`) can be shared. Read from the code. | L5 |
+| W7 | **Each phase is a full run** | `t` is fed into every one of the network's five flow blocks, so 240 Hz (phases 1/4, 1/2 and 3/4) costs three runs of the blocks per real frame. Only the small feature encoder (`Head`, 7 % of the arithmetic) can be shared. Read from the code. The peak floor is 5.41 ms a real frame on the M5 Max at half precision ([anatomy](../research/rife-4.26-anatomy.md)). | L5 |
 | W8 | **Untested beyond one game and the midpoint** | No frozen BotW set yet, no true 60 -> 120 frames, and only `t = 0.5` scored. | References |
 
 ## The port: hand-written Metal 4
@@ -61,6 +61,10 @@ cannot run or would arrive late.
   the M5's neural accelerators. Our priors on this API are stale (`CLAUDE.md` § Routing).
 - **Done when:** a research note in `research/` names each layer, the Metal 4 operation it maps to, and the derived
   operation count.
+- **Half done, 2026-12-11:** [research/rife-4.26-anatomy.md](../research/rife-4.26-anatomy.md) has every layer, its
+  arithmetic, its bytes and the peak floor (1.95 ms a generated frame on the M5 Max at half precision, 6.56 ms in
+  fp32, 12.5 ms on the M4 Pro). What remains is the mapping onto Metal 4's tensor operations, from Apple's
+  documentation. Each kernel is then taken toward its floor with the `floor-drop` skill (`.claude/skills/floor-drop/`).
 
 ### P1. Reference outputs, and half precision
 
@@ -91,6 +95,8 @@ cannot run or would arrive late.
 
 - GPU time per generated frame, p50 and p95, at 1080p, on the M5 Max, with RIFE alone on the GPU. Also on the M4 Pro,
   for a chip without neural accelerators.
+- **The floor, `derived`:** 1.95 ms a generated frame on the M5 Max at half precision; arithmetic and bytes weigh
+  about equally there ([anatomy](../research/rife-4.26-anatomy.md)).
 - **The budget, `derived`:**
   - **At 60 -> 120:** the generated frame has to be ready within one 8.3 ms refresh after its real frame lands, on a
     GPU the game is also using.
