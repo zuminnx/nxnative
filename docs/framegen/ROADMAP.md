@@ -90,6 +90,8 @@ with Fire Emblem: Three Houses beyond the 60 -> 120 path.
 
 - **Done when:** a handful of scenes from it are captured and frozen the same way as v1 (a set of its own,
   scored beside v1, never mixed into it).
+- **Progress, 2026-12-10:** 131 bursts captured in the owner's play, packed losslessly and verified, with 37 of
+  them labelled (Nakawari `docs/datasets.md`). The frozen set is not picked yet.
 
 ## 2. Baseline and failure catalogue
 
@@ -159,11 +161,24 @@ All on the M5 Max in PyTorch (Apple GPU backend), on eval set v1, against the `f
   frames side by side.
 - **Decision:** whether the learned route continues; if so, which model, and whether to fine-tune it on
   the training captures from 1c (never on the eval set).
+- **Done, 2026-12-11:** 29 candidates scored on v1 (on the M5 Max, the M4 Pro and the exos PC). None wins by
+  the rule: every one is worse than `fgwarp` on the hard frames of at least one scene. For 23 of them, the save file
+  list scroll is one of those scenes ([experiment](experiments/2026-12-11-3-candidates.md)).
+- **Decided, 2026-12-11 (the owner):** the learned route continues with **RIFE 4.26**, inducted as the candidate to
+  port. It is not a winner, and `fgwarp` stays the default. Fine-tuning comes later, as a lever, under the plan
+  [plans/rife-4.26.md](plans/rife-4.26.md).
 
 ## 4. Port and play (after the decision)
 
-- **Decision first:** how the network runs (hand-written Metal 4 compute and tensor operations, Metal 4's
-  machine learning encoder, or Core ML). Open in `CLAUDE.md` § Decisions.
+- **Decided, 2026-12-11 (the owner):** hand-written Metal 4 compute and tensor operations. The steps P0 to P6, and
+  the levers against RIFE 4.26's weak points, are in [plans/rife-4.26.md](plans/rife-4.26.md):
+  - P0, the map of layers;
+  - P1, reference outputs and fp16;
+  - P2, the kernels, each tested;
+  - P3, offline parity on v1;
+  - P4, cost;
+  - P5, `DM_FRAMEGEN_SYNTH`;
+  - P6, the in-game split screen, `fgwarp` | RIFE, for the owner's eyes.
 - The port replaces the synthesis inside `nvn_fg.inc`'s existing shell (snapshot ring, pacing, timing)
   and keeps `fgwarp` as the fallback.
 - **Done when:** the port's output matches the offline model on eval set v1 within an agreed tolerance;

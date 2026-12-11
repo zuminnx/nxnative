@@ -243,10 +243,10 @@ outcome-first report.
 | A fork of nxnative, not a new repo | Upstream moves fast; a separate repo would fall behind in days, and the work is meant to go back upstream |
 | `fgwarp` stays as the baseline and fallback | It runs on every Metal 4 device today; a candidate must beat it, measured, to replace it anywhere |
 | The ML lab lives outside this repo | Captured frames and weights trained on them are extracted from games |
+| RIFE 4.26 is the learned candidate (2026-12-11) | Second-best LPIPS of 29 on v1, and better than `fgwarp` on the hard frames of 18 of 19 scenes, at a cost that can be ported; MIT code and weights (`docs/framegen/plans/rife-4.26.md`) |
+| A learned synthesizer runs as hand-written Metal 4 compute and tensor operations (2026-12-11) | The most control over cost and timing, in upstream's own form; Core ML and the machine learning encoder were the alternatives |
 
-Open, and the owner's call: how a learned synthesizer runs (hand-written Metal 4 compute and tensor
-operations, Metal 4's machine learning encoder, or Core ML); and which training data a shipped set of
-weights may come from.
+Open, and the owner's call: which training data a shipped set of weights may come from.
 
 ## Routing: intent → first action
 

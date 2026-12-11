@@ -10,6 +10,7 @@ Nakawari (`~/Developer/nakawari`, local only), never here.
 |---|---|
 | `ROADMAP.md` | the plan: steps, each with its *Done when*, and the owner's decision points |
 | `LANDSCAPE.md` | every option for better generated frames, ranked, with its status and evidence |
+| `plans/` | the detailed plan for a step the owner has started, linked from `ROADMAP.md` |
 | `experiments/` | what we measured: one file per experiment, dated, never rewritten |
 | `research/` | what others found: patterns and numbers, never code, one note per topic |
 
@@ -41,3 +42,4 @@ sentence.
 | [A/B by eye: upstream's anti-aliased `fgwarp`](experiments/2026-12-10-ab-upstream-antialias.md) | Upstream's `d70a4b7` does not fix the save file list scroll in Fire Emblem: Three Houses at 60 -> 120; the owner saw the same breakup. |
 | [1b and 1c: capturing real play](experiments/2026-12-10-1b-capturing-real-play.md) | Scripted input and replays cannot reach the same moments twice, so frames are saved in bursts during the owner's own play; eval set v1 is 19 scenes captured that way. |
 | [2b: fgwarp's quality on eval set v1](experiments/2026-12-10-2b-fgwarp-baseline.md) | fgwarp halves the error of repeating the previous frame and beats a 50/50 blend overall, but its worst frames are worse than the blend's in three scenes (near-still texture and HUD text, a spell, a camera cut); its hardest failures are scrolling text rows and cuts |
+| [3: 29 interpolators on eval set v1](experiments/2026-12-11-3-candidates.md) | None beats `fgwarp` by the win rule: each is worse on the hard frames of at least one scene, the save file list scroll for 23 of them. RIFE 4.26 is better on the hard frames of 18 of 19 scenes at 61 ms in PyTorch, and the owner inducted it to port. |
