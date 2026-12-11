@@ -31,6 +31,8 @@
 #include "haptics_apple.h"
 #include "motion_apple.h"
 #include "motion_pro_mac.h"
+#include "dualsense_light.h"
+#include "dualsense_mic.h"   // DS_VID, DS_PID, DS_EDGE_PID
 #include "pad_jc1_mac.h"
 #include "pad_apple.h"
 #include "pad_hid_mac.h"
@@ -474,12 +476,14 @@ static uint64_t pad_gc_buttons(GCExtendedGamepad *g) {
     #undef K
     return m;
 }
+static uint64_t burst_pad_input(GCExtendedGamepad *g);
 static void pad_read(GCExtendedGamepad *g) {
+    uint64_t burst_keep = burst_pad_input(g);   // DM_BURST's capture and label inputs
     if (!g_in.pad_on) return;
     hq_poll(); if (hq_blocks_input(g_hq.phase)) return;
     int p = g_merge ? 0 : pad_slot_of(&g_slots, (__bridge const void *)g.controller);
     if (p < 0 && (!g_press_to_join || pad_gc_unread(g.controller))) return;   // a controller read from its HID reports: GameController's controller of it stays unread
-    uint64_t m = pad_gc_buttons(g);
+    uint64_t m = pad_gc_buttons(g) & ~burst_keep;
     if (p < 0) {   // DM_PAD_PRESS_TO_JOIN=1: it joins at its first button
         GCController *c = g.controller; if (!pad_slot_ready(&g_slots, (__bridge const void *)c, m) || (p = pad_join((__bridge const void *)c, pad_name(c))) < 0) return;
         g_held[p] = c; pad_lights(c, p); dm_motion_attach(c, p); pads_motion_changed(nil);
@@ -499,30 +503,225 @@ static void pad_read(GCExtendedGamepad *g) {
 }
 // Home and Capture: without this macOS takes them as system gestures (Home opens the Games app). Capture takes a screenshot (shot_take), Home quits when it is held (hq_poll).
 // macOS 27 respects the claim when the Home button setting for apps lets the app decide (hq_log_setting names it in the log)
-// DM_BURST (nvn_mtl.m dm_gfx_burst): a DualSense's touchpad click, which no game reads, starts a burst of saved frames. The light bar is red while the burst saves frames
-// and amber while they are still being written to the folder (a NAS over 1 GbE takes about 13 s for 240 frames at 1080p), so a player knows when the next burst will not
-// make the game wait. Its colour is put back afterwards; a pad without a light only starts the burst.
-static void pad_burst_light_wait(GCDeviceLight *l, GCColor *was) {
-    if (dm_gfx_burst_left() > 0 || dm_gfx_burst_writing() > 0) {
-        if (dm_gfx_burst_left() == 0) l.color = [[GCColor alloc] initWithRed:1 green:0.55f blue:0];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ pad_burst_light_wait(l, was); }); return;
-    }
-    l.color = was;
+// DM_BURST (nvn_mtl.m dm_gfx_burst) from a controller: a capture input starts a burst of saved frames, a label input arms a note for the next
+// burst. Both are read from the same controller state as the game's input (pad_read), a press counted once when the input goes from not held
+// to held, so nothing depends on a button's own handler: the touchpad's handler stopped being called mid-session on the owner's DualSense. The
+// inputs are settings (DM_BURST_BUTTON, default the touchpad; DM_BURST_LABEL_BUTTON, default L3; settings.tsv): touchpad, ls, rs, ls+rs, zl+zr or
+// none. A single Switch button chosen is kept from the game; a pair only while both are held.
+// One state, painted on the pressing controller's light bar by one timer: label armed is steady purple, a burst saving frames red, its frames still
+// being written to the folder amber (a NAS over 1 GbE takes about 13 s for 240 frames at 1080p), a press refused three red blinks. When nothing is
+// shown the light is given back exactly as it was. One burst at a time: a press while the last is still saving or being written is refused.
+// The burst's folder is made on a queue of its own: on a NAS whose link drops, a mkdir can hang, and that must stop bursts, never the controller.
+// When a labelled burst has saved its frames, a note box asks what it shows, with the keyboard kept from the game as for the system keyboard's
+// stand-in (front_text_input) and the guest clock frozen as it is there. Return saves the note to label.txt in the burst's folder, Escape skips it.
+static void input_modal_begin(void); static void input_modal_end(void);
+enum { BS_IDLE, BS_STARTING, BS_CAPTURE, BS_WRITE };
+typedef struct { const char *name; uint64_t bits; int touchpad; } bs_input;   // bits: Switch buttons that must all be held
+static struct {   // main thread
+    int state, armed, label_this, blink; double starting_since;
+    GCController *pad; GCColor *base;   // the controller whose light shows the state, and its colour before
+    bs_input cap, lab; dispatch_source_t timer; int ready;
+    NSMapTable<GCController *, NSNumber *> *prev;   // per controller: bit 0 capture held, bit 1 label held
+} g_bs;
+static bs_input bs_parse(const char *var, const char *def) {
+    const char *v = getenv(var); if (!v || !*v) v = def;
+    static const bs_input known[] = {{"touchpad", 0, 1}, {"ls", DM_BTN_LS, 0}, {"rs", DM_BTN_RS, 0}, {"ls+rs", DM_BTN_LS | DM_BTN_RS, 0},
+                                     {"zl+zr", DM_BTN_ZL | DM_BTN_ZR, 0}, {"none", 0, 0}};
+    for (size_t i = 0; i < sizeof known / sizeof *known; i++) if (!strcmp(v, known[i].name)) return known[i];
+    LOG("[RED] %s=%s: touchpad, ls, rs, ls+rs, zl+zr or none; using %s", var, v, def);
+    return bs_parse("DM_BURST_UNSET_", def);
 }
-static void pad_burst_trigger(GCController *c) {
-    if (![c.extendedGamepad isKindOfClass:GCDualSenseGamepad.class]) return;
-    ((GCDualSenseGamepad *)c.extendedGamepad).touchpadButton.pressedChangedHandler = ^(GCControllerButtonInput *b, float v, BOOL down) {
-        (void)b; (void)v;
-        if (down) dispatch_async(dispatch_get_main_queue(), ^{
-            GCDeviceLight *l = c.light;
-            if (!dm_gfx_burst(0) || !l) return;
-            GCColor *was = l.color; l.color = [[GCColor alloc] initWithRed:1 green:0 blue:0];
-            pad_burst_light_wait(l, was);
+// A DualSense's light bar and touchpad, straight over raw HID (dualsense_light.h says why): found by an IOHIDManager opened without
+// seizing, so GameController keeps the pad. Its touchpad is read from its input reports once one has arrived (ds_heard), and GameController's
+// touchpad is then ignored, so one click is never two presses. Each colour is sent to every DualSense and set through GCDeviceLight too, so
+// the two never disagree; while one shows it is sent again each second, in case GameController wrote over it.
+typedef struct ds_dev { IOHIDDeviceRef hid; int bt, heard, touch, failed; unsigned seq; uint8_t report[128]; struct ds_dev *next; } ds_dev;
+static ds_dev *g_ds; static IOHIDManagerRef g_ds_manager;
+static int ds_heard(void) { for (ds_dev *d = g_ds; d; d = d->next) if (d->heard) return 1; return 0; }
+static void bs_capture(GCController *c); static void bs_label(GCController *c);
+static void ds_send(uint8_t r, uint8_t g, uint8_t b) {
+    for (ds_dev *d = g_ds; d; d = d->next) {
+        uint8_t o[DS_BT_STATE_LEN]; CFIndex n = DS_LIGHT_USB_LEN;
+        if (d->bt) { ds_bt_light_report(o, d->seq++, r, g, b); n = DS_BT_STATE_LEN; } else ds_usb_light_report(o, r, g, b);
+        IOReturn e = IOHIDDeviceSetReport(d->hid, kIOHIDReportTypeOutput, o[0], o, n);
+        if (e != kIOReturnSuccess && !d->failed) { d->failed = 1; LOG("[RED] burst: the DualSense's light did not take the colour over raw HID (0x%x)", e); }
+        else if (e == kIOReturnSuccess && d->failed) { d->failed = 0; LOG("burst: the DualSense's light takes colours over raw HID again"); }
+    }
+}
+static void ds_input(void *ctx, IOReturn result, void *sender, IOHIDReportType type, uint32_t id, uint8_t *rep, CFIndex n) {
+    (void)result; (void)sender; (void)type; (void)id;
+    ds_dev *d = ctx; int click = ds_touchpad_click(rep, (size_t)n); if (click < 0) return;
+    if (!d->heard) { d->heard = 1; LOG("burst: the DualSense's touchpad is read from its own reports (raw HID, %s)", d->bt ? "Bluetooth" : "USB"); }
+    if (click == d->touch) return;
+    d->touch = click; if (!click) return;
+    LOG("burst: touchpad click (raw HID)");
+    if (!g_in.pad_on || g_text_box) return;
+    if (g_bs.cap.touchpad) bs_capture(nil); else if (g_bs.lab.touchpad) bs_label(nil);
+}
+static void ds_found(void *ctx, IOReturn result, void *sender, IOHIDDeviceRef hid) {
+    (void)ctx; (void)sender;
+    if (result != kIOReturnSuccess || IOHIDDeviceGetProperty(hid, CFSTR(kIOHIDGCSyntheticDeviceKey)) == kCFBooleanTrue) return;
+    for (ds_dev *d = g_ds; d; d = d->next) if (d->hid == hid) return;
+    ds_dev *d = calloc(1, sizeof *d); if (!d) return;
+    CFTypeRef t = IOHIDDeviceGetProperty(hid, CFSTR(kIOHIDTransportKey));
+    d->bt = t && CFGetTypeID(t) == CFStringGetTypeID() && CFStringFind(t, CFSTR("Bluetooth"), kCFCompareCaseInsensitive).location != kCFNotFound;
+    d->hid = (IOHIDDeviceRef)CFRetain(hid); d->next = g_ds; g_ds = d;
+    IOHIDDeviceRegisterInputReportCallback(hid, d->report, sizeof d->report, ds_input, d);
+    LOG("burst: DualSense found over raw HID (%s): its light and touchpad go direct", d->bt ? "Bluetooth" : "USB");
+}
+static void ds_removed(void *ctx, IOReturn result, void *sender, IOHIDDeviceRef hid) {
+    (void)ctx; (void)result; (void)sender;
+    ds_dev **link = &g_ds; while (*link && (*link)->hid != hid) link = &(*link)->next;
+    if (!*link) return;
+    ds_dev *d = *link; *link = d->next;
+    IOHIDDeviceRegisterInputReportCallback(hid, d->report, sizeof d->report, NULL, NULL);   // the main run loop serializes this with reports
+    CFRelease(d->hid); free(d); LOG("burst: DualSense gone from raw HID");
+}
+static void ds_start(void) {
+    g_ds_manager = IOHIDManagerCreate(kCFAllocatorDefault, kIOHIDOptionsTypeNone); if (!g_ds_manager) return;
+    NSMutableArray *match = [NSMutableArray array];
+    for (int i = 0; i < 2; i++)
+        [match addObject:@{@kIOHIDVendorIDKey: @(DS_VID), @kIOHIDProductIDKey: @(i ? DS_EDGE_PID : DS_PID),
+                           @kIOHIDDeviceUsagePageKey: @(kHIDPage_GenericDesktop), @kIOHIDDeviceUsageKey: @(kHIDUsage_GD_GamePad)}];
+    IOHIDManagerSetDeviceMatchingMultiple(g_ds_manager, (__bridge CFArrayRef)match);
+    IOHIDManagerRegisterDeviceMatchingCallback(g_ds_manager, ds_found, NULL);
+    IOHIDManagerRegisterDeviceRemovalCallback(g_ds_manager, ds_removed, NULL);
+    IOHIDManagerScheduleWithRunLoop(g_ds_manager, CFRunLoopGetMain(), kCFRunLoopCommonModes);
+    IOReturn r = IOHIDManagerOpen(g_ds_manager, kIOHIDOptionsTypeNone);   // not seized: GameController keeps the pad
+    if (r != kIOReturnSuccess) {
+        LOG("[RED] burst: cannot open raw HID for a DualSense (0x%x); its light and touchpad stay with GameController", r);
+        IOHIDManagerUnscheduleFromRunLoop(g_ds_manager, CFRunLoopGetMain(), kCFRunLoopCommonModes); CFRelease(g_ds_manager); g_ds_manager = NULL;
+    }
+}
+static int bs_held(bs_input in, GCExtendedGamepad *g, uint64_t m) {
+    if (in.touchpad) {
+        if (ds_heard()) return 0;   // read from the pad's own reports (ds_input)
+        if ([g isKindOfClass:GCDualSenseGamepad.class]) return ((GCDualSenseGamepad *)g).touchpadButton.isPressed;
+        if ([g isKindOfClass:GCDualShockGamepad.class]) return ((GCDualShockGamepad *)g).touchpadButton.isPressed;
+        return 0;
+    }
+    return in.bits && (m & in.bits) == in.bits;
+}
+static double bs_now(void) { return [NSProcessInfo processInfo].systemUptime; }
+static void bs_paint(void) {
+    if (!g_bs.pad) g_bs.pad = GCController.controllers.firstObject;
+    GCDeviceLight *l = g_bs.pad.light; if (!l && !g_ds) return;
+    static int shown; static float last[3] = {-1, -1, -1}; static double sent;
+    int show = g_bs.state != BS_IDLE || g_bs.armed || g_bs.blink;
+    float r = 0.6f, gr = 0, b = 1;   // label armed: purple
+    if (!show) {
+        if (!shown) return;
+        shown = 0; last[0] = -1;   // given back: the colour it had, or a DualSense's own blue when GameController had none to give
+        GCColor *was = g_bs.base; g_bs.base = nil;
+        if (was) { r = was.red; gr = was.green; b = was.blue; } else { r = 0; gr = 0; b = 0.25f; }
+        if (l) l.color = [[GCColor alloc] initWithRed:r green:gr blue:b];
+        ds_send((uint8_t)(r * 255), (uint8_t)(gr * 255), (uint8_t)(b * 255));
+        LOG("burst: light given back (r %.2f g %.2f b %.2f)%s", r, gr, b, g_ds ? ", raw HID and GameController" : "");
+        return;
+    }
+    if (!shown) { shown = 1; g_bs.base = l ? l.color : nil; }
+    if (g_bs.blink) { r = g_bs.blink % 2 ? 0 : 1; gr = 0; b = 0; }
+    else if (g_bs.state == BS_STARTING || g_bs.state == BS_CAPTURE) { r = 1; gr = 0; b = 0; }
+    else if (g_bs.state == BS_WRITE) { r = 1; gr = 0.55f; b = 0; }
+    double now = bs_now();
+    if (r == last[0] && gr == last[1] && b == last[2] && now - sent < 1) return;
+    last[0] = r; last[1] = gr; last[2] = b; sent = now;
+    if (l) l.color = [[GCColor alloc] initWithRed:r green:gr blue:b];
+    ds_send((uint8_t)(r * 255), (uint8_t)(gr * 255), (uint8_t)(b * 255));
+}
+static void burst_label_ask(void) {
+    char dir[1024]; if (!dm_gfx_burst_folder(dir, sizeof dir)) return;
+    NSString *d = @(dir), *name = d.lastPathComponent;
+    input_modal_begin(); dm_touch_set(NULL, 0); guest_clock_freeze_for(2, 1);
+    NSAlert *a = [NSAlert new];
+    a.messageText = [NSString stringWithFormat:@"Label %@", name];
+    a.informativeText = @"What does this burst show? Return saves the note beside its frames; Escape skips it.";
+    [a addButtonWithTitle:@"Save"]; NSButton *skip = [a addButtonWithTitle:@"Skip"]; skip.keyEquivalent = @"\033";
+    NSTextField *f = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 420, 24)];
+    f.placeholderString = @"e.g. criss-crossing between pillars"; a.accessoryView = f; a.window.initialFirstResponder = f;
+    LOG("burst label: box open for %s", name.UTF8String);
+    int save = [a runModal] == NSAlertFirstButtonReturn; NSString *note = [f.stringValue stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+    guest_clock_freeze_for(2, 0); input_modal_end();
+    LOG("burst label: box closed (%s); game window key %d, app active %d", save ? "save" : "skip", g_win ? (int)g_win.isKeyWindow : -1, (int)NSApp.isActive);
+    if (!save || !note.length) { LOG("burst label: %s skipped", name.UTF8String); return; }
+    NSISO8601DateFormatter *iso = [NSISO8601DateFormatter new];
+    NSString *line = [NSString stringWithFormat:@"%@\t%@\n", [iso stringFromDate:NSDate.date], note];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{   // the folder may be a NAS: never write it on the main thread
+        NSString *p = [d stringByAppendingPathComponent:@"label.txt"];
+        FILE *fp = fopen(p.UTF8String, "a");
+        int ok = fp && fputs(line.UTF8String, fp) >= 0; if (fp) ok &= fclose(fp) == 0;
+        if (ok) LOG("burst label: %s: %s", name.UTF8String, note.UTF8String); else LOG("[RED] burst label: cannot write %s", p.UTF8String);
+    });
+}
+static void bs_tick(void) {
+    if (g_bs.state == BS_STARTING && bs_now() - g_bs.starting_since > 5) {
+        static double told; if (told != g_bs.starting_since) { told = g_bs.starting_since; LOG("[RED] burst: its folder is still being made after 5 s (is the NAS there?)"); }
+    }
+    if (g_bs.state == BS_CAPTURE && !dm_gfx_burst_left()) {
+        g_bs.state = BS_WRITE;
+        if (g_bs.label_this) { g_bs.label_this = 0; bs_paint(); burst_label_ask(); }   // as soon as its frames are saved; the writing goes on meanwhile
+    }
+    if (g_bs.state == BS_WRITE && !dm_gfx_burst_left() && !dm_gfx_burst_writing()) { g_bs.state = BS_IDLE; LOG("burst: written; ready for the next"); }
+    if (g_bs.blink) g_bs.blink--;
+    bs_paint();
+}
+static void bs_refuse(const char *why) { LOG("burst: press refused (%s)", why); g_bs.blink = 6; bs_paint(); }
+static void bs_capture(GCController *c) {
+    if (c) g_bs.pad = c;
+    if (g_bs.state == BS_STARTING) { bs_refuse("the last start is still making its folder"); return; }
+    if (g_bs.state == BS_CAPTURE) { bs_refuse("a burst is saving frames"); return; }
+    if (g_bs.state == BS_WRITE) { bs_refuse("the last burst is still being written"); return; }
+    static dispatch_queue_t starter; static dispatch_once_t once;
+    dispatch_once(&once, ^{ starter = dispatch_queue_create("dm.burst.start", DISPATCH_QUEUE_SERIAL); });
+    int label = g_bs.armed; g_bs.armed = 0;
+    g_bs.state = BS_STARTING; g_bs.starting_since = bs_now(); bs_paint();
+    dispatch_async(starter, ^{
+        int n = dm_gfx_burst(0);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (n) { g_bs.state = BS_CAPTURE; g_bs.label_this = label; LOG("burst: started%s", label ? ", labelled" : ""); }
+            else { g_bs.state = BS_IDLE; g_bs.armed = label; bs_refuse("the host did not start it; see the line before"); }
+            bs_paint();
         });
-    };
+    });
+}
+static void bs_label(GCController *c) {
+    if (c) g_bs.pad = c;
+    g_bs.armed = !g_bs.armed;
+    LOG("burst label: %s for the next burst", g_bs.armed ? "armed" : "disarmed"); bs_paint();
+}
+// Called by pad_read with every report of a controller, before the game's buttons are taken from it: tracks each input's held state always (so a
+// release during a dialog is not missed), acts on a press only while the game has the controller (focus, no dialog). Returns the buttons to keep
+// from the game.
+static uint64_t burst_pad_input(GCExtendedGamepad *g) {
+    if (!getenv("DM_BURST")) return 0;
+    if (!g_bs.ready) {
+        g_bs.ready = 1; g_bs.cap = bs_parse("DM_BURST_BUTTON", "touchpad"); g_bs.lab = bs_parse("DM_BURST_LABEL_BUTTON", "ls");
+        if (g_bs.lab.touchpad == g_bs.cap.touchpad && g_bs.lab.bits == g_bs.cap.bits) g_bs.lab = bs_parse("DM_BURST_UNSET_", "none");
+        g_bs.prev = [NSMapTable weakToStrongObjectsMapTable];
+        g_bs.timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+        dispatch_source_set_timer(g_bs.timer, DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC, 20 * NSEC_PER_MSEC);
+        dispatch_source_set_event_handler(g_bs.timer, ^{ bs_tick(); }); dispatch_resume(g_bs.timer);
+        LOG("burst: capture with %s, label with %s (DM_BURST_BUTTON, DM_BURST_LABEL_BUTTON)", g_bs.cap.name, g_bs.lab.name);
+        ds_start();
+    }
+    uint64_t m = pad_gc_buttons(g);
+    int cap = bs_held(g_bs.cap, g, m), lab = bs_held(g_bs.lab, g, m);
+    GCController *c = g.controller; int was = [g_bs.prev objectForKey:c].intValue;
+    [g_bs.prev setObject:@(cap | lab << 1) forKey:c];
+    int act = g_in.pad_on && !g_text_box;
+    if (act && cap && !(was & 1)) bs_capture(c);
+    if (act && lab && !(was & 2)) bs_label(c);
+    uint64_t keep = 0;   // a single button is the burst's alone; a pair only while held together
+    for (int i = 0; i < 2; i++) { bs_input in = i ? g_bs.lab : g_bs.cap;
+        if (in.bits && !(in.bits & (in.bits - 1))) keep |= in.bits; else if (in.bits && (m & in.bits) == in.bits) keep |= in.bits; }
+    return keep;
 }
 static void pad_keep_system_buttons(GCController *c) {
-    pad_burst_trigger(c);
+    // DM_BURST's touchpad input is read in pad_read with the rest of the controller; a click also asks for that read, in case the
+    // controller's change handler is not called for the touchpad (no logic here, so a missed or doubled call changes nothing)
+    GCControllerButtonInput *tp = [c.extendedGamepad isKindOfClass:GCDualSenseGamepad.class] ? ((GCDualSenseGamepad *)c.extendedGamepad).touchpadButton
+                                : [c.extendedGamepad isKindOfClass:GCDualShockGamepad.class] ? ((GCDualShockGamepad *)c.extendedGamepad).touchpadButton : nil;
+    if (tp && getenv("DM_BURST")) { GCExtendedGamepad *g = c.extendedGamepad; tp.pressedChangedHandler = ^(GCControllerButtonInput *b, float v, BOOL down) { (void)b; (void)v; (void)down; pad_read(g); }; }
     for (NSString *b in @[GCInputButtonHome, GCInputButtonShare]) c.physicalInputProfile.buttons[b].preferredSystemGestureState = GCSystemGestureStateDisabled;
     c.extendedGamepad.buttonHome.pressedChangedHandler = ^(GCControllerButtonInput *b, float v, BOOL down) { (void)b; (void)v; (void)down; if (g_in.pad_on) hq_poll(); };
     GCControllerButtonInput *share = c.physicalInputProfile.buttons[GCInputButtonShare];

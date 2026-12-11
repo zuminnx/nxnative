@@ -30308,7 +30308,7 @@ void dm_gfx_shot_at(long k, const char *path) {
 // readbacks slow the game. One burst at a time; without DM_BURST a start does nothing.
 // A burst's frames are written after it ends (shot_ppm's queue): g_ppm_pending counts frames not yet written, so the front end shows the folder still being written to,
 // and g_ppm_waits counts presents that waited for room in that queue, which a burst started before the last one was written can cause on a slow folder.
-static _Atomic int g_burst_left, g_ppm_pending, g_ppm_waits; static char g_burst_path[1024]; static int g_burst_seq, g_burst_waits0;
+static _Atomic int g_burst_left, g_ppm_pending, g_ppm_waits; static char g_burst_path[1024], g_burst_dir[960]; static int g_burst_seq, g_burst_waits0;
 int dm_gfx_burst(int frames) {
     const char *dir = getenv("DM_BURST");
     if (!dir || !*dir) { static int once; if (!once++) MLOG("burst: DM_BURST names no folder, so there is nothing to start"); return 0; }
@@ -30322,7 +30322,7 @@ int dm_gfx_burst(int frames) {
         if (errno != EEXIST || g_burst_seq >= 999) { MLOG("[RED] burst: cannot make %s", d); return 0; }
     }
     if (atomic_load(&g_ppm_pending) > 0) MLOG("burst %d: %d frames of the last burst are still being written, so the game may wait for room", g_burst_seq + 1, atomic_load(&g_ppm_pending));
-    snprintf(g_burst_path, sizeof g_burst_path, "%s/%%d.ppm", d);
+    snprintf(g_burst_path, sizeof g_burst_path, "%s/%%d.ppm", d); snprintf(g_burst_dir, sizeof g_burst_dir, "%s", d);
     MLOG("burst %d: the next %d presented frames → %s", g_burst_seq, frames, d);
     g_burst_waits0 = atomic_load(&g_ppm_waits);
     atomic_store(&g_burst_left, frames);
@@ -30330,6 +30330,7 @@ int dm_gfx_burst(int frames) {
 }
 int dm_gfx_burst_left(void) { return atomic_load(&g_burst_left); }
 int dm_gfx_burst_writing(void) { return atomic_load(&g_ppm_pending); }
+int dm_gfx_burst_folder(char *out, size_t cap) { if (!g_burst_dir[0]) return 0; snprintf(out, cap, "%s", g_burst_dir); return 1; }
 // DM_NVN_SHOT_OUT=WIDTHxHEIGHT (for picture quality metrics): the present-frame screenshot instead captures the result "upscaled to this resolution by the present pass", i.e. the picture the player sees on a screen
 // of that size (with DM_PRESENT_UPSCALE=metalfx through MetalFX, on the Metal 4 queue: present_offscreen_m4); screen=0 (texture dump) is unaffected.
 // Without it, a window the game crops (nvnWindowSetCrop) is captured the same way at the window texture's own size: what is outside the crop is never presented and holds
