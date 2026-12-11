@@ -538,7 +538,7 @@ static bs_input bs_parse(const char *var, const char *def) {
 typedef struct ds_dev { IOHIDDeviceRef hid; int bt, heard, touch, failed; unsigned seq; uint8_t report[128]; struct ds_dev *next; } ds_dev;
 static ds_dev *g_ds; static IOHIDManagerRef g_ds_manager;
 static int ds_heard(void) { for (ds_dev *d = g_ds; d; d = d->next) if (d->heard) return 1; return 0; }
-static void bs_capture(GCController *c); static void bs_label(GCController *c);
+static void bs_capture(GCController *c); static void bs_label(GCController *c); static void bs_record(GCController *c);
 static void ds_send(uint8_t r, uint8_t g, uint8_t b) {
     for (ds_dev *d = g_ds; d; d = d->next) {
         uint8_t o[DS_BT_STATE_LEN]; CFIndex n = DS_LIGHT_USB_LEN;
@@ -556,7 +556,8 @@ static void ds_input(void *ctx, IOReturn result, void *sender, IOHIDReportType t
     d->touch = click; if (!click) return;
     LOG("burst: touchpad click (raw HID)");
     if (!g_in.pad_on || g_text_box) return;
-    if (g_bs.cap.touchpad) bs_capture(nil); else if (g_bs.lab.touchpad) bs_label(nil);
+    if (g_bs.cap.touchpad) { if (g_bs.rec) bs_record(nil); else bs_capture(nil); }   // a record app's capture input toggles recording, as in burst_pad_input
+    else if (g_bs.lab.touchpad) bs_label(nil);
 }
 static void ds_found(void *ctx, IOReturn result, void *sender, IOHIDDeviceRef hid) {
     (void)ctx; (void)sender;
