@@ -554,6 +554,8 @@ check_t_record: t_record
 	MTL_DEBUG_LAYER=1 DM_NVN_ENC_THREAD=1 ./t_record gap
 	MTL_DEBUG_LAYER=1 ./t_record framegen
 	MTL_DEBUG_LAYER=1 ./t_record full
+	MTL_DEBUG_LAYER=1 DM_NVN_ENC_THREAD=0 ./t_record toggle
+	MTL_DEBUG_LAYER=1 DM_NVN_ENC_THREAD=1 ./t_record toggle
 .PHONY: check_t_present_snap
 check_t_present_snap: t_present_snap
 	DM_NVN_ENC_THREAD=1 MTL_DEBUG_LAYER=1 ./t_present_snap suspend

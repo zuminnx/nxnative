@@ -518,7 +518,7 @@ static void input_modal_begin(void); static void input_modal_end(void);
 enum { BS_IDLE, BS_STARTING, BS_CAPTURE, BS_WRITE };
 typedef struct { const char *name; uint64_t bits; int touchpad; } bs_input;   // bits: Switch buttons that must all be held
 static struct {   // main thread
-    int state, armed, label_this, blink; double starting_since;
+    int state, armed, label_this, blink, rec; double starting_since;   // rec: a record app (DM_RECORD without DM_BURST): the capture input toggles recording
     GCController *pad; GCColor *base;   // the controller whose light shows the state, and its colour before
     bs_input cap, lab; dispatch_source_t timer; int ready;
     NSMapTable<GCController *, NSNumber *> *prev;   // per controller: bit 0 capture held, bit 1 label held
@@ -607,7 +607,8 @@ static void bs_paint(void) {
     if (!g_bs.pad) g_bs.pad = GCController.controllers.firstObject;
     GCDeviceLight *l = g_bs.pad.light; if (!l && !g_ds) return;
     static int shown; static float last[3] = {-1, -1, -1}; static double sent;
-    int show = g_bs.state != BS_IDLE || g_bs.armed || g_bs.blink;
+    int recording = dm_gfx_record_state() == 1;   // DM_RECORD: a session runs
+    int show = g_bs.state != BS_IDLE || g_bs.armed || g_bs.blink || recording;
     float r = 0.6f, gr = 0, b = 1;   // label armed: purple
     if (!show) {
         if (!shown) return;
@@ -623,6 +624,7 @@ static void bs_paint(void) {
     if (g_bs.blink) { r = g_bs.blink % 2 ? 0 : 1; gr = 0; b = 0; }
     else if (g_bs.state == BS_STARTING || g_bs.state == BS_CAPTURE) { r = 1; gr = 0; b = 0; }
     else if (g_bs.state == BS_WRITE) { r = 1; gr = 0.55f; b = 0; }
+    else if (!g_bs.armed && recording) { r = 0; gr = 1; b = 0; }   // recording: steady green
     double now = bs_now();
     if (r == last[0] && gr == last[1] && b == last[2] && now - sent < 1) return;
     last[0] = r; last[1] = gr; last[2] = b; sent = now;
@@ -684,6 +686,13 @@ static void bs_capture(GCController *c) {
         });
     });
 }
+// DM_RECORD: starts a recording session or stops the running one (a record app's capture input, or Shift+Tab). The light turns green when the session runs, at the next tick
+static void bs_record(GCController *c) {
+    if (c) g_bs.pad = c;
+    int w = dm_gfx_record_toggle();
+    if (w < 0) { bs_refuse("DM_RECORD is off: no folder, or frame generation is on"); return; }
+    LOG("record: %s", w ? "start asked" : "stop asked"); bs_paint();
+}
 static void bs_label(GCController *c) {
     if (c) g_bs.pad = c;
     g_bs.armed = !g_bs.armed;
@@ -693,15 +702,19 @@ static void bs_label(GCController *c) {
 // release during a dialog is not missed), acts on a press only while the game has the controller (focus, no dialog). Returns the buttons to keep
 // from the game.
 static uint64_t burst_pad_input(GCExtendedGamepad *g) {
-    if (!getenv("DM_BURST")) return 0;
+    int rec = !getenv("DM_BURST") && getenv("DM_RECORD");   // a record app: the capture input toggles recording (DM_RECORD_BUTTON), and there is no label input
+    if (!getenv("DM_BURST") && !rec) return 0;
     if (!g_bs.ready) {
-        g_bs.ready = 1; g_bs.cap = bs_parse("DM_BURST_BUTTON", "touchpad"); g_bs.lab = bs_parse("DM_BURST_LABEL_BUTTON", "ls");
+        g_bs.ready = 1; g_bs.rec = rec;
+        if (rec) { g_bs.cap = bs_parse("DM_RECORD_BUTTON", "touchpad"); g_bs.lab = bs_parse("DM_BURST_UNSET_", "none"); }
+        else { g_bs.cap = bs_parse("DM_BURST_BUTTON", "touchpad"); g_bs.lab = bs_parse("DM_BURST_LABEL_BUTTON", "ls"); }
         if (g_bs.lab.touchpad == g_bs.cap.touchpad && g_bs.lab.bits == g_bs.cap.bits) g_bs.lab = bs_parse("DM_BURST_UNSET_", "none");
         g_bs.prev = [NSMapTable weakToStrongObjectsMapTable];
         g_bs.timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
         dispatch_source_set_timer(g_bs.timer, DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC, 20 * NSEC_PER_MSEC);
         dispatch_source_set_event_handler(g_bs.timer, ^{ bs_tick(); }); dispatch_resume(g_bs.timer);
-        LOG("burst: capture with %s, label with %s (DM_BURST_BUTTON, DM_BURST_LABEL_BUTTON)", g_bs.cap.name, g_bs.lab.name);
+        if (rec) LOG("record: start and stop with %s or Shift+Tab (DM_RECORD_BUTTON)", g_bs.cap.name);
+        else LOG("burst: capture with %s, label with %s (DM_BURST_BUTTON, DM_BURST_LABEL_BUTTON)", g_bs.cap.name, g_bs.lab.name);
         ds_start();
     }
     uint64_t m = pad_gc_buttons(g);
@@ -709,7 +722,7 @@ static uint64_t burst_pad_input(GCExtendedGamepad *g) {
     GCController *c = g.controller; int was = [g_bs.prev objectForKey:c].intValue;
     [g_bs.prev setObject:@(cap | lab << 1) forKey:c];
     int act = g_in.pad_on && !g_text_box;
-    if (act && cap && !(was & 1)) bs_capture(c);
+    if (act && cap && !(was & 1)) { if (g_bs.rec) bs_record(c); else bs_capture(c); }
     if (act && lab && !(was & 2)) bs_label(c);
     uint64_t keep = 0;   // a single button is the burst's alone; a pair only while held together
     for (int i = 0; i < 2; i++) { bs_input in = i ? g_bs.lab : g_bs.cap;
@@ -721,7 +734,7 @@ static void pad_keep_system_buttons(GCController *c) {
     // controller's change handler is not called for the touchpad (no logic here, so a missed or doubled call changes nothing)
     GCControllerButtonInput *tp = [c.extendedGamepad isKindOfClass:GCDualSenseGamepad.class] ? ((GCDualSenseGamepad *)c.extendedGamepad).touchpadButton
                                 : [c.extendedGamepad isKindOfClass:GCDualShockGamepad.class] ? ((GCDualShockGamepad *)c.extendedGamepad).touchpadButton : nil;
-    if (tp && getenv("DM_BURST")) { GCExtendedGamepad *g = c.extendedGamepad; tp.pressedChangedHandler = ^(GCControllerButtonInput *b, float v, BOOL down) { (void)b; (void)v; (void)down; pad_read(g); }; }
+    if (tp && (getenv("DM_BURST") || getenv("DM_RECORD"))) { GCExtendedGamepad *g = c.extendedGamepad; tp.pressedChangedHandler = ^(GCControllerButtonInput *b, float v, BOOL down) { (void)b; (void)v; (void)down; pad_read(g); }; }
     for (NSString *b in @[GCInputButtonHome, GCInputButtonShare]) c.physicalInputProfile.buttons[b].preferredSystemGestureState = GCSystemGestureStateDisabled;
     c.extendedGamepad.buttonHome.pressedChangedHandler = ^(GCControllerButtonInput *b, float v, BOOL down) { (void)b; (void)v; (void)down; if (g_in.pad_on) hq_poll(); };
     GCControllerButtonInput *share = c.physicalInputProfile.buttons[GCInputButtonShare];
@@ -2688,6 +2701,13 @@ void front_run(void (*guest)(void)) {
             if (e.window != win) return e;   // Only swallow keys for the game window; other windows such as the software keyboard input box receive typing as usual
             if (e.type == NSEventTypeKeyDown && (e.modifierFlags & NSEventModifierFlagCommand)) return e;   // ⌘ shortcuts go to the menu; a key released while ⌘ is held still reaches the game, or it would stay pressed
             if (e.type == NSEventTypeKeyDown && fn_shortcut(e)) return e;   // fn (Globe) + a letter is the system's (fn+F full screen, GitHub issue #873), not the game's F
+            // DM_RECORD: Shift+Tab starts and stops a recording session, and never reaches the game (Tab is its − button); the Tab's release after it is kept too
+            static int rec_tab;
+            if (e.keyCode == 48 && getenv("DM_RECORD") && (e.type == NSEventTypeKeyDown ? (e.modifierFlags & NSEventModifierFlagShift) != 0 : rec_tab)) {
+                rec_tab = e.type == NSEventTypeKeyDown;
+                if (rec_tab && !e.isARepeat && !g_text_box) bs_record(nil);
+                return nil;
+            }
             if (!e.isARepeat) on_key(e, e.type == NSEventTypeKeyDown);
             return nil;   // Swallow it to avoid the system beep
         }];
