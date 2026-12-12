@@ -31,6 +31,12 @@ and generating it from its two neighbours, 118 held-out frames a scene.
   starts a session and stops it (the light bar is steady green while one runs), so only the stretches worth having
   are kept. The present never waits for it, and it refuses to run with frame generation on. Nakawari encodes the segments to FFV1 behind the game (its
   `docs/plans/2026-12-11-recording.md`). GPU test: `make -C dm/gfx/tests GAME=<title ID> check_t_record`.
+- **`DM_RECORD_MODE=ring` (2026-12-12):** the last 15 s of play stay in memory, each frame compressed losslessly on
+  the GPU (gpk, `dm/gfx/msl/gpk.metal`), and a hidden random timer (a mean of 5 min) or the button saves them as a
+  clip, straight to the NAS (the folder must be on a network disk). The timer's clips are the unselected sample, the
+  only footage an eval set may be cut from; the button's are selected. The rules (the window, merged triggers, gaps,
+  the timer's draws from its seed) are those of Nakawari's burst layer, so a clip means the same from either machine
+  (Nakawari's `docs/plans/2026-12-11-replay-buffer.md`). Same GPU test, its `ring_` cases.
 
 ## Baselines
 

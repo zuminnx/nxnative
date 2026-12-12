@@ -635,7 +635,7 @@ static void bs_paint(void) {
     if (!g_bs.pad) g_bs.pad = GCController.controllers.firstObject;
     GCDeviceLight *l = g_bs.pad.light; if (!l && !g_ds) return;
     static int shown; static float last[3] = {-1, -1, -1}; static double sent;
-    int recording = dm_gfx_record_state() == 1;   // DM_RECORD: a session runs
+    int recording = dm_gfx_record_state() == 1;   // DM_RECORD: a session runs, or a clip the button asked for is written
     int show = g_bs.state != BS_IDLE || g_bs.armed || g_bs.blink || recording;
     float r = 0.6f, gr = 0, b = 1;   // label armed: purple
     if (!show) {
@@ -714,12 +714,13 @@ static void bs_capture(GCController *c) {
         });
     });
 }
-// DM_RECORD: starts a recording session or stops the running one (a record app's capture input, or Shift+Tab). The light turns green when the session runs, at the next tick
+// DM_RECORD: starts a recording session or stops the running one (a record app's capture input, or Shift+Tab); in ring mode (DM_RECORD_MODE=ring) saves a clip of the
+// last seconds instead. The light turns green when the session runs, or while the clip is written, at the next tick
 static void bs_record(GCController *c) {
     if (c) g_bs.pad = c;
     int w = dm_gfx_record_toggle();
     if (w < 0) { bs_refuse("DM_RECORD is off: no folder, or frame generation is on"); return; }
-    LOG("record: %s", w ? "start asked" : "stop asked"); bs_paint();
+    LOG("record: %s", w == 2 ? "save asked" : w ? "start asked" : "stop asked"); bs_paint();
 }
 static void bs_label(GCController *c) {
     if (c) g_bs.pad = c;

@@ -12,6 +12,7 @@
 #include <dlfcn.h>
 #include <sys/stat.h>
 #include <sys/mount.h>   // statfs: DM_RECORD's free space (nvn_record.inc)
+#include <dirent.h>   // DM_RECORD's ring mode: the clips already in its folder (nvn_record.inc)
 #include <sys/mman.h>
 #include <sys/sysctl.h>
 #include <fcntl.h>
@@ -34589,7 +34590,7 @@ static uint64_t snap_take(id<MTLTexture> src, double period, const int crop[4], 
         id<MTL4ComputeCommandEncoder> ce = [cb computeCommandEncoder];
         [ce barrierAfterQueueStages:MTLStageAll beforeStages:MTLStageBlit visibilityOptions:resource_vis()];   // after the frame's work and the slot's last blit to the screen
         [ce copyFromTexture:raw sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(sub ? cr[0] : 0, sub ? cr[1] : 0, 0) sourceSize:MTLSizeMake(tw, th, 1) toTexture:dst destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
-        drec = drec_copy(ce, raw, crop);   // DM_RECORD: the shown crop into a buffer the CPU reads (never with frame generation, so never in the scaled branch)
+        drec = drec_copy(ce, raw, dst, crop);   // DM_RECORD: the shown crop into a buffer the CPU reads, or compressed from dst in ring mode (never with frame generation, so never in the scaled branch)
         [ce barrierAfterStages:MTLStageBlit beforeQueueStages:MTLStageAll visibilityOptions:resource_vis()];   // the game's next writes to its texture come after the copy
         [ce endEncoding];
     }
