@@ -12,7 +12,7 @@ This is Nagare's floor-drop (`~/Nagare/.claude/skills/floor-drop/SKILL.md`), bro
 this tree:
 - C, Objective-C and MSL, where Nagare is Swift;
 - a frame synthesizer, where Nagare runs language-model decode;
-- nxnative's laws (`CLAUDE.md`).
+- the laws in Nakawari's `CLAUDE.md` (binding here in full) and this tree's `CLAUDE.md`.
 
 The owner's three rules carry over unchanged:
 
@@ -34,7 +34,7 @@ The owner's three rules carry over unchanged:
   - *Amended from Nagare*, which uses the fp32 rate only. RIFE's port is designed for the M5 Max's matrix
     accelerators, so a half-precision form is held to the half-precision matrix rate and an fp32 form to the fp32
     rate. Every table names which it uses.
-  - `tools/rife_floor.py` in Nakawari computes it for RIFE 4.26, and `docs/framegen/research/rife-4.26-anatomy.md`
+  - `tools/rife_floor.py` in Nakawari computes it for RIFE 4.26, and `~/Developer/nakawari/docs/research/rife-4.26-anatomy.md`
     holds the result.
 - **Machine constants.** From Nagare's `docs/physics/1.2-achieved-bandwidth-efficiency.md`, on these same machines:
 
@@ -62,7 +62,7 @@ The owner's three rules carry over unchanged:
   attempt: fixing a same-bits form that came out non-identical (that is a defect fix), or rerunning a timing run that
   was contaminated or refused.
 - **Short.** A site is short while any machine, or any form the owner counted in step 2, misses its goal.
-- **Ledger.** `docs/framegen/plans/<date>-<sites>-floor-drop/attempts.md`. One row per attempt:
+- **Ledger.** `~/Developer/nakawari/docs/plans/<date>-<sites>-floor-drop/attempts.md`. One row per attempt:
   - the hypothesis and its prediction;
   - the measured time on each machine, with its tag and regime;
   - × peak floor, and bits;
@@ -72,9 +72,9 @@ The owner's three rules carry over unchanged:
 - **Clearance.** Before every timing run (an exploration, a probe, a head-to-head, an in-game run), call
   `AskUserQuestion`, naming the machine, the run and its length. This lets the owner clear the machine of games,
   models, builds and Nagare work. Only the owner's answer clears a machine; a question closed by a timeout does not.
-  `CLAUDE.md`'s gates still apply on top: `pgrep -fl nagare` (a Nagare benchmark is a measurement), `pgrep -fl
-  dmhost`, and, for a bench that holds RIFE's weights on the GPU, the four model-run gates (One model loaded into
-  memory).
+  The gates still apply on top: `pgrep -fl nagare` (a Nagare benchmark is a measurement), `pgrep -fl dmhost`, and,
+  for a bench that holds RIFE's weights on the GPU, the model-run gates (Nakawari's `CLAUDE.md`, One model loaded into
+  memory; each machine's gates in its `docs/MACHINES.md`).
 
 ## How kernels are kept apart and timed (Nagare's pattern, in this tree)
 
@@ -115,7 +115,7 @@ The owner's three rules carry over unchanged:
 
 ## Steps
 
-1. **The site table.** Open `docs/framegen/plans/<date>-<sites>-to-floor.md`. From data already taken, and with no
+1. **The site table.** Open `~/Developer/nakawari/docs/plans/<date>-<sites>-to-floor.md`. From data already taken, and with no
    run, fill in for each site and machine:
    - the peak floor, and the shipped (or reference) time;
    - the best same-bits and best new-bits candidate so far;
@@ -150,7 +150,7 @@ The owner's three rules carry over unchanged:
       - **same bits:** a bit-for-bit match with the control, on real activations from P1;
       - **new bits:** the errors against PyTorch's reference, recorded;
       - **in both cases:** a test whose expected values come from the reference, not from the code, shown to fail on a
-        planted bug before it counts (`CLAUDE.md`, Test what was needed).
+        planted bug before it counts (Nakawari's `CLAUDE.md`, Test what was needed).
    4. **Time** it on both machines with `t_framegen h2h`, each run after its clearance, under the fixture realism
       below.
    5. **The ledger row.** A measurement outside the prediction's tolerance means the diagnosis was wrong, so the next
@@ -175,14 +175,15 @@ The owner's three rules carry over unchanged:
    - **the three attempts' table:** design, predicted and measured µs, × peak floor, bits, and the limit each one hit;
    - **the existing candidates closest to the bar**, from attempt 0;
    - **references worth consulting** for this kind of kernel: Nagare's own tensor-operation kernels (the owner's
-     code), Apple's Metal 4 samples, and any engine `docs/framegen/research/` names. Read them for patterns, never
+     code), Apple's Metal 4 samples, and any engine `~/Developer/nakawari/docs/research/` names. Read them for patterns, never
      copy code under an incompatible licence (`lsfg-vk` is CC BY-NC-ND: never read).
 
    Then wait for the owner's choice of route.
 9. **Close.**
-   - One experiment record for the session in `docs/framegen/experiments/<date>-floor-drop-<sites>.md`, with every
-     attempt and the ledger's table in its body, and its row in `docs/framegen/README.md`.
-   - A mechanism the attempts disproved goes to `docs/framegen/LANDSCAPE.md` with its evidence.
+   - One experiment record for the session in `~/Developer/nakawari/docs/experiments/<date>-floor-drop-<sites>.md`, with every
+     attempt and the ledger's table in its body; its row in Nakawari's `docs/EXPERIMENTS.md` is generated from it by
+     `tools/docs.py`, and a new baseline goes into `docs/BASELINES.md`.
+   - A mechanism the attempts disproved goes to `~/Developer/nakawari/docs/LANDSCAPE.md` with its evidence.
 
    *Done when* the record, the plan's tables and the ledger all carry each site's last measured time, and the goal it
    met or missed.

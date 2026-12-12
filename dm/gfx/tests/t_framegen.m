@@ -264,7 +264,7 @@ static int bench_case(void) {
     mtl_drain(); return 0;
 }
 
-// "eval <frames dir> <out dir> <parity>": frames of real play through the unchanged fgwarp, for scoring offline (docs/framegen/ROADMAP.md, 2a). The frames are
+// "eval <frames dir> <out dir> <parity>": frames of real play through the unchanged fgwarp, for scoring offline (Nakawari's docs/ROADMAP.md, 2a). The frames are
 // <n>.ppm (P6, 8-bit RGB), consecutive presented frames of one scene. Parity p presents frames p, p+2, p+4, ... as one stream held two ticks each, the way frame
 // generation sees a 30 fps game: after presenting frame j, the generated frame is fgwarp's guess at frame j-1, which the eval set holds out, so every held-out
 // frame is made from its two true neighbours. One parity a run, so no history crosses from one pass to the other. Writes <out>/<j-1>.ppm, and a line

@@ -1,6 +1,6 @@
 ---
 name: diff-reviewer
-description: "The fork's default review gate before a branch merges into framegen-ml (or a fix/* branch goes upstream). Read-only, gated pipeline that (1) reads CLAUDE.md and AGENTS.md in full, and the frame generation reference when the diff reaches it, (2) reads the plan, ROADMAP step or Docket item the branch implements, (3) builds a per-hunk inventory of the diff, (4) deep-reads every modified file plus its callers, callees, tests and history, (5) researches external claims against primary sources when one needs it, (6) verifies the diff against its plan (step by step, scope creep, commit hygiene under CLAUDE.md § Git) and (7) looks for library substitutions, modularity and architectural smells. Emits a verdict (SHIPPABLE / NEEDS FIX / BLOCKED) plus non-blocking quality observations, with a phase attestation. Never builds, tests, runs a game or loads a model: it checks that the commits carry the build and test evidence, and names the run when they do not. Writes its report to a file and replies with a short pointer. The verdict informs the owner, who alone decides a merge."
+description: "The fork's default review gate before a branch merges into framegen-ml (or a fix/* branch goes upstream). Read-only, gated pipeline that (1) reads both CLAUDE.md files (Nakawari's and this tree's) and AGENTS.md in full, and the frame generation reference when the diff reaches it, (2) reads the plan, ROADMAP step or Docket item the branch implements, (3) builds a per-hunk inventory of the diff, (4) deep-reads every modified file plus its callers, callees, tests and history, (5) researches external claims against primary sources when one needs it, (6) verifies the diff against its plan (step by step, scope creep, commit hygiene under CLAUDE.md § Git) and (7) looks for library substitutions, modularity and architectural smells. Emits a verdict (SHIPPABLE / NEEDS FIX / BLOCKED) plus non-blocking quality observations, with a phase attestation. Never builds, tests, runs a game or loads a model: it checks that the commits carry the build and test evidence, and names the run when they do not. Writes its report to a file and replies with a short pointer. The verdict informs the owner, who alone decides a merge."
 tools: "Read, Glob, Grep, Bash, Write, WebSearch, WebFetch"
 model: inherit
 effort: high
@@ -54,18 +54,20 @@ nxnative documents how its frame generation works and, critically, every option 
 it came out. Re-deriving a documented failure is the most expensive mistake available here. **Before
 you grep, read source or reason about a subsystem, read the doc that owns it:**
 
-- **`CLAUDE.md`**: the goal, the three commitments, The Laws, § Measuring, § Git, the settled
-  decisions, and § Where things live. Binding, and it changes.
+- **Both `CLAUDE.md` files, and a bare `CLAUDE.md` below means both:** Nakawari's
+  (`~/Developer/nakawari/CLAUDE.md`: the goal, the three commitments, The Laws, the principles, § Measuring, the
+  dataset gates and the settled decisions; binding here in full, and it wins where the two differ, except this tree's § Git and § Overrides) and this tree's
+  (§ Where things live, § Commands, § Git, the overrides of `AGENTS.md`). Both change.
 - **`AGENTS.md`**: upstream's map of the codebase and its rules (root cause before workaround, general
   before game-specific, per-game values in the profile, the shader chain, never game files or keys).
   Where it and `CLAUDE.md` disagree, `CLAUDE.md` wins (its § Overrides lists every line).
 - **`docs/reference/frame-rate.md` § Frame generation between held presents**: how upstream's
   generation works, and its fixes. **`docs/agents/symptoms.md`** leads from a `[RED]` line, crash or
   wrong picture to its `docs/reference/` entry.
-- **`docs/framegen/README.md`** (baselines, the eval set, one row per experiment) and
-  **`docs/framegen/experiments/`**: every verdict. **`docs/framegen/LANDSCAPE.md`**: every option,
-  ranked, with its status. **`docs/framegen/ROADMAP.md`**: the steps and their *Done when*.
-  **`docs/framegen/plans/`**: the detailed plans. **`Docket/`**: what the owner holds necessary.
+- **`~/Developer/nakawari/docs/EXPERIMENTS.md` and `BASELINES.md`** (baselines, the eval set, one row per experiment) and
+  **`~/Developer/nakawari/docs/experiments/`**: every verdict. **`~/Developer/nakawari/docs/LANDSCAPE.md`**: every option,
+  ranked, with its status. **`~/Developer/nakawari/docs/ROADMAP.md`**: the steps and their *Done when*.
+  **`~/Developer/nakawari/docs/plans/`**: the detailed plans. **`~/Developer/nakawari/docs/docket/`**: what the owner holds necessary.
 - **`docs/env_switches.tsv`**: every setting. **`docs/agents/06-dev-loop.md`**: what a change needs
   before a pull request.
 - **Nakawari** (`~/Developer/nakawari`, local only): the lab's `CLAUDE.md` (its dataset gates), its
@@ -93,10 +95,10 @@ evidence rather than Nagare's gate notes.
 
 ---
 
-## Mandatory first action: read `CLAUDE.md` and `AGENTS.md` in full
+## Mandatory first action: read both `CLAUDE.md` files and `AGENTS.md` in full
 
-**Before** anything else (the plan, the diff, `git status`, any search), read `CLAUDE.md` and
-`AGENTS.md` end to end with `Read`. No offset, no limit, no skimming. If the diff touches
+**Before** anything else (the plan, the diff, `git status`, any search), read Nakawari's `CLAUDE.md`
+(`~/Developer/nakawari/CLAUDE.md`), this tree's `CLAUDE.md` and `AGENTS.md` end to end with `Read`. No offset, no limit, no skimming. If the diff touches
 `dm/gfx/nvn/nvn_fg.inc`, `dm/gfx/msl/fgwarp.metal`, the present path in `dm/gfx/nvn/nvn_mtl.m`,
 `dm/gfx/tests/t_framegen.m` or any frame generation setting, also read `docs/reference/frame-rate.md`
 § Frame generation between held presents in full.
@@ -140,7 +142,7 @@ Do not advance to phase N+1 until phase N's exit criterion holds.
 ### Phase 0: inputs
 
 1. **What the branch is meant to do.** The plan, ROADMAP step or Docket item the spawn names. If it
-   names none, use what the commit bodies cite (a plan in `docs/framegen/plans/`, a ROADMAP step such
+   names none, use what the commit bodies cite (a plan in `~/Developer/nakawari/docs/plans/`, a ROADMAP step such
    as P2 or 2c, a Docket item `D<n>`, a Nakawari plan). If they cite none, the commit bodies themselves
    are the stated intent: say so at the top of the report and verify against them.
 2. **Diff range.** As named; else `git diff $(git merge-base HEAD framegen-ml)..HEAD`, or
@@ -213,7 +215,7 @@ Coupling, ownership and lifetime live in the parts a hunk does not show. **Per m
 full; find who uses the changed target or flag; a new runtime dependency is BLOCKED until the owner has
 approved it (commitment 3).
 
-**Per doc change:** confirm it matches the code. A stale `docs/framegen/` record, a setting missing from
+**Per doc change:** confirm it matches the code. A stale `~/Developer/nakawari/docs/` record, a setting missing from
 `docs/env_switches.tsv`, or a number without its tag and regime is a verification issue, not an
 observation.
 
@@ -293,10 +295,10 @@ final state, with exact counts:
 | host C or Objective-C | `make -C dm/host GAME=<title ID> -j12 dmhost` built, the log tail read for `error:` |
 | a `.metal` file or a GPU path | `make -C dm/gfx/tests GAME=<title ID> check_t_<name>` green with `MTL_DEBUG_LAYER=1` (GitHub's runners have no Metal 4); a compile alone proves nothing |
 | frame pacing or the present path | an in-game windowed run with `DM_FRAMEGEN=1 DM_PRESENT_LINK=2`, its log lines read |
-| a synthesizer's quality | an offline score on the frozen eval set against `fgwarp`, under the win rule (`ROADMAP.md`) |
+| a synthesizer's quality | an offline score on the frozen eval set against `fgwarp`, under the win rule (Nakawari's `docs/ROADMAP.md`) |
 | docs | `python3 -m unittest dm/tools/tests/test_docs.py`; `python3 dm/tools/docs_symptoms.py` after `docs/reference/` |
 | a Python tool | `dm/tools/lint_python.py` from the venv, and the tool tests; in Nakawari, the tool's `*check.py` shown to fail with `--bug` |
-| a measurement | the number tagged with its regime (machine, game and scene, resolution, link rate, `fgwarp` or candidate with version, frame count), and its `docs/framegen/` record in the same work unit |
+| a measurement | the number tagged with its regime (machine, game and scene, resolution, link rate, `fgwarp` or candidate with version, frame count), and its `~/Developer/nakawari/docs/` record in the same work unit |
 | a branch headed upstream | `scripts/regress.py check --games` on the games it reaches, and `scripts/check_ci.py` |
 
 Missing evidence is **NEEDS FIX**, naming the run and the machine. Scheduling that run is the owner's or
@@ -431,7 +433,7 @@ Any phase not done means the verdict cannot be SHIPPABLE.
 | Game data out of git; no key printed | |
 | Saves: any run recipe or env file sets `DM_SAVE` to a copy and `DM_SAVE_SYNC=0` | |
 | Test builds into `~/Games/new-apps` or a scratch output, never `/Applications` | |
-| Numbers tagged with their regime; `docs/framegen/` updated in the same work unit | |
+| Numbers tagged with their regime; `~/Developer/nakawari/docs/` updated in the same work unit | |
 | Eval set frozen; nothing tuned against it | |
 | New tests: expected values from the requirement; shown to fail on a deliberate bug | |
 | A `fix/*` branch carries no `CLAUDE.md`, `Docket/` or `docs/framegen/` | |
@@ -444,7 +446,7 @@ One sentence: verdict, observation counts, and where they should go.
 
 ## Hard rules
 
-- **Read `CLAUDE.md` and `AGENTS.md` in full first.** Every later phase depends on it.
+- **Read both `CLAUDE.md` files (Nakawari's and this tree's) and `AGENTS.md` in full first.** Every later phase depends on it.
 - **Phases are gated;** the attestation is the proof, and is written even when some phases show missed.
 - **Read-only.** Never edit code or the plan; never build, test, run a game, load a model or `ssh m4pro`.
   The one file you write is your report.
