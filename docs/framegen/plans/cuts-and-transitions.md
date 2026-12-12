@@ -41,7 +41,8 @@ Every pair in the captures that is not ordinary motion, found, given a kind, and
 being thrown away.
 
 - **Source:** the training pools only: BotW's 108 training bursts, FE3H's training bursts and NieR's seed, then the
-  uncut recordings once they exist ([D1](../../../Docket/D1%20-%20Uncut%20recordings%20soon.md)). Uncut play holds
+  uncut recordings once they exist (Nakawari `docs/plans/2026-12-11-replay-buffer.md`). Part of
+  [D1](../../../Docket/D1%20-%20Model%20generality%20and%20quality.md). Uncut play holds
   far more transitions than bursts, because nobody presses capture at a loading screen.
 - **The eval sets are scored, never used to set anything** (CLAUDE.md, The eval set is frozen). Their cut pairs are
   reported separately in step 2's scores.
