@@ -11,6 +11,7 @@
 #include <arm_neon.h>
 #include <dlfcn.h>
 #include <sys/stat.h>
+#include <sys/mount.h>   // statfs: DM_RECORD's free space (nvn_record.inc)
 #include <sys/mman.h>
 #include <sys/sysctl.h>
 #include <fcntl.h>
@@ -34438,11 +34439,13 @@ static void snap_note_present(uint64_t snap_v, uint64_t ticket) {
     for (int i = 0; i < g_snap_n; i++) if (atomic_load(&g_snap[i].ev) == snap_v) atomic_store(&g_snap[i].pq, ticket);
 }
 #include "nvn_fg.inc"
+#include "nvn_record.inc"
 int mtl_snap_on(void) {
     static int v = -1; if (v >= 0) return v;
     const char *e = getenv("DM_PRESENT_SNAP");
     int n = e ? atoi(e) : DM_GAME_PRESENT_SNAP ? 2 : 0;   // the profile's present_snap (a ring of 2)
     if (fg_on() && n < 3) { MLOG("frame generation: present snapshots on with a ring of 3 (DM_PRESENT_SNAP=%d)", n); n = 3; }
+    if (drec_on() && n < 2) { MLOG("DM_RECORD: present snapshots on with a ring of 2 (DM_PRESENT_SNAP=%d): recording copies each snapshot", n); n = 2; }
     v = n > 0; g_snap_n = n < 2 ? 2 : n > SNAP_MAX ? SNAP_MAX : n;
     if (v) MLOG("present snapshots (DM_PRESENT_SNAP=%d): each present is copied into a ring of %d host textures, so the screen never samples the game's texture", n, g_snap_n);
     return v;
@@ -34578,7 +34581,7 @@ static uint64_t snap_take(id<MTLTexture> src, double period, const int crop[4], 
              scaled ? " (the crop at the size it is shown at: frame generation)" : sub ? " (the crop alone: frame generation)" : "");
     }
     [g_snap_alloc[k] reset];
-    id<MTL4CommandBuffer> cb = g_snap_cb[k];
+    id<MTL4CommandBuffer> cb = g_snap_cb[k]; int drec = -1;
     [cb beginCommandBufferWithAllocator:g_snap_alloc[k]];
     if (scaled) {
         if (!fg_scale(cb, k, raw, dst, cr)) { cb_end(cb, nil); return 0; }
@@ -34586,6 +34589,7 @@ static uint64_t snap_take(id<MTLTexture> src, double period, const int crop[4], 
         id<MTL4ComputeCommandEncoder> ce = [cb computeCommandEncoder];
         [ce barrierAfterQueueStages:MTLStageAll beforeStages:MTLStageBlit visibilityOptions:resource_vis()];   // after the frame's work and the slot's last blit to the screen
         [ce copyFromTexture:raw sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(sub ? cr[0] : 0, sub ? cr[1] : 0, 0) sourceSize:MTLSizeMake(tw, th, 1) toTexture:dst destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+        drec = drec_copy(ce, raw, crop);   // DM_RECORD: the shown crop into a buffer the CPU reads (never with frame generation, so never in the scaled branch)
         [ce barrierAfterStages:MTLStageBlit beforeQueueStages:MTLStageAll visibilityOptions:resource_vis()];   // the game's next writes to its texture come after the copy
         [ce endEncoding];
     }
@@ -34605,6 +34609,7 @@ static uint64_t snap_take(id<MTLTexture> src, double period, const int crop[4], 
         }];
     }
     uint64_t v = ++g_snap_v;
+    drec_commit(drec, v);   // the writer takes the frame when the copy has run
     if (rec_on() && g_rb_started) {   // a block of the encode thread's queue, behind the frame's work (see above)
         if (on_sub_thread()) rec_publish();   // what the submitting thread recorded outside a submission goes first
         rec_blk *b = rec_own_begin();
@@ -34661,8 +34666,10 @@ static uint64_t present_enqueue(const tex_t *t, double period, const int crop[4]
     if (!ev_val && mtl_snap_on()) {
         slot = (int)(atomic_load(&g_snap_next) % (uint64_t)g_snap_n); g_fg_seq++;
         id<MTLTexture> snap_tex = nil;
+        atomic_store(&g_drec_ll, (flags & PRESENT_ORIGIN_LL) != 0);
         if ((ss = snap_take(src, period, crop, &whole, &snap_tex))) { memset(&snap, 0, sizeof snap); snap.magic = MAGIC('T', 'E', 'X', 0); snap.serial = ss; t = &snap; src = snap_tex; }
     }
+    if (!ss && drec_on()) drec_gap(ev_val ? "a picture from another producer, which takes no snapshot" : "no snapshot: the ring was busy");
     if (t->serial < EXT_SERIAL) mtl_tex_pin(t->serial);   // an external texture is the present path's until mtl_ext_tex_release, which waits for its presents (the unpins find no pin)
     pthread_mutex_lock(&g_pq_mu);
     while (g_pq_in - g_pq_done >= PQ && !atomic_load(&g_present_suspended)) pthread_cond_wait(&g_pq_cv, &g_pq_mu);
