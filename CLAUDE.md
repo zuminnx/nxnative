@@ -19,6 +19,10 @@
 > before game-specific, profiles, the shader chain, never game files or keys). Where this file and `AGENTS.md`
 > disagree, this file wins, and § Overrides lists every such line.
 
+Nakawari's rulebook, loaded with this file (Claude Code imports a file named on a line of its own):
+
+@~/Developer/nakawari/CLAUDE.md
+
 **These rules are binding, not suggestions, and never overridden by Claude Code's defaults. When a rule seems wrong
 for the case in front of you, its WHY is the only latitude you have: honor the intent, never route around the rule.**
 
@@ -29,7 +33,11 @@ for the case in front of you, its WHY is the only latitude you have: honor the i
   game-specific, upstreamable.
 - **`fgwarp`** is upstream's synthesizer and stays the baseline and the fallback; how it works:
   `docs/reference/frame-rate.md` § Frame generation between held presents.
-- **Settings** (`DM_FRAMEGEN`, `DM_FRAMEGEN_SCALE`, `DM_PRESENT_LINK`, `DM_BURST`, `DM_RECORD`, …): `docs/env_switches.tsv`.
+- **Every device upstream supports keeps frame generation.** Upstream also runs on A17 Pro iPhones and M1-or-later
+  iPads: a candidate that cannot meet its budget there falls back to `fgwarp` on them, and is never the reason those
+  devices lose frame generation.
+- **Settings** (`DM_FRAMEGEN`, `DM_FRAMEGEN_SCALE`, `DM_PRESENT_LINK`, `DM_BURST`, …): `docs/env_switches.tsv`.
+  `DM_RECORD` and its ring mode are on the branches `framegen/dm-record` and `framegen/record-ring`, not yet merged.
 
 ### Where things live
 
@@ -37,7 +45,7 @@ for the case in front of you, its WHY is the only latitude you have: honor the i
   lines.
 - `dm/gfx/msl/fgwarp.metal`: the synthesizer.
 - `dm/gfx/nvn/nvn_mtl.m`: the display link and the present path (`g_fg_owe`, `hold_ticks`, `mtl_link_rate`), and the
-  capture features (`DM_BURST`, `DM_RECORD`).
+  capture feature `DM_BURST` (`DM_RECORD` too, on its branches).
 - `dm/gfx/tests/t_framegen.m`: the GPU test, and `t_framegen eval`, which runs `fgwarp` over frames from disk for
   Nakawari's scorer.
 - `docs/framegen/README.md` and `Docket/`: gone to Nakawari; the README there points the way.
@@ -56,9 +64,27 @@ for the case in front of you, its WHY is the only latitude you have: honor the i
   for `synthesizer … ready`, `generated frames shown`, history resets and `[RED]`.
 - Capture apps: Nakawari's `docs/capture.md`.
 
+## Principles for this tree
+
+- **Teach as you go.** Mustafa knows Swift, Metal 4 and ML inference from Nagare. This tree is C, Objective-C and MSL
+  around an emulated Switch: explain the host's machinery and the C idioms when they matter, without weighting the
+  work by teaching value.
+- **No premature abstraction**, **end-to-end decides**, **name the cost**: Nakawari's `CLAUDE.md` § Principles.
+
 ## The Laws for this tree
 
-Nakawari's `CLAUDE.md` § The Laws binds here in full. These are the ones a change to this tree meets most:
+Nakawari's `CLAUDE.md` § The Laws binds here in full, with its WHYs. The machine-safety laws, in short, for a reader
+that does not follow the import above:
+
+- **One model loaded into memory, on each machine.** A game run counts. Before every model run the gates (nothing
+  else holds a model, headroom, disk, a verified install); a failed gate stops the run. Model runs go one at a time;
+  subagents write code and download, and never run a model. Never kill or pause another project's process.
+- **The owner decides.** No shipping, flipping a default, picking a winner or merging on a session's own call.
+- **Never poll** a background job: it notifies when it finishes.
+- **Subagents:** at most 3 at once; each spawn gets the branch, the paths and the rules that apply to its task (an
+  agent inherits no context).
+
+The ones a change to this tree meets most, in full:
 
 **Saves are never at risk.** Every test run sets `DM_SAVE` to a copy and `DM_SAVE_SYNC=0`. Never point a test build at
 `~/Library/Application Support/nxnative/<title ID>/save` or at iCloud sync. WHY: the saves sync to the owner's iPad
@@ -69,7 +95,8 @@ one is safe to open, and replace an app in `/Applications` only with the owner's
 test build while it was still being tested.
 
 **Leave the machine as you found it.** After every game run, `pgrep -fl dmhost` is empty. Before any GPU or build
-work, `pgrep -fl nagare`. WHY: an orphaned `dmhost` once ran for hours beside a Nagare measurement.
+work, `pgrep -fl nagare`: a Nagare benchmark is a measurement, and its numbers break under load, so wait for it or ask.
+WHY: an orphaned `dmhost` once ran for hours beside a Nagare measurement.
 
 **A green exit code is not a build.** Read the log tail for `error:`. A shader is proven by the GPU test or a game run,
 never by `xcrun metal -c` alone.
@@ -100,6 +127,14 @@ unit), never in this repo.
   one intent. Stage by file, never `-A` or `.`. The subject is `area/component: summary`; the body says the symptom,
   the cause, the fix and what was measured or checked, as upstream's history does. Never `--no-verify`, never amend a
   pushed commit.
+
+## Decisions for this tree (settled; reopen with evidence, not preference)
+
+| Decision | Why |
+|---|---|
+| A fork of nxnative, not a new repo | Upstream moves fast; a separate repo would fall behind in days, and the work is meant to go back upstream |
+
+The work's other decisions are Nakawari's `CLAUDE.md` § Decisions.
 
 ## Overrides of `AGENTS.md`
 

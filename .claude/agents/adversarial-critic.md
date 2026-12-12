@@ -32,7 +32,7 @@ This is Nagare's adversarial-critic (`~/Nagare/.claude/agents/adversarial-critic
 
 ## Navigation: docs first
 
-Before grepping or reading source to understand a subsystem, read the docs that own it: `CLAUDE.md` (the commitments, The Laws, § Where things live) and `AGENTS.md` (upstream's map and rules: root cause before workaround, general before game-specific, per-game values in the profile); `docs/reference/frame-rate.md` § Frame generation between held presents for anything in `nvn_fg.inc`, `fgwarp.metal` or the present path; `docs/agents/symptoms.md` and the `docs/reference/<subsystem>.md` entry it points to for a crash, `[RED]` line or wrong picture; `docs/env_switches.tsv` for a setting; `docs/framegen/README.md` and `experiments/` for what was measured. Cite the doc and section you rely on.
+Before grepping or reading source to understand a subsystem, read the docs that own it: Nakawari's `CLAUDE.md` (`~/Developer/nakawari/CLAUDE.md`: the goal, the commitments, The Laws, § Measuring, the settled decisions), this tree's `CLAUDE.md` (§ Where things live, § Git) and `AGENTS.md` (upstream's map and rules: root cause before workaround, general before game-specific, per-game values in the profile); `docs/reference/frame-rate.md` § Frame generation between held presents for anything in `nvn_fg.inc`, `fgwarp.metal` or the present path; `docs/agents/symptoms.md` and the `docs/reference/<subsystem>.md` entry it points to for a crash, `[RED]` line or wrong picture; `docs/env_switches.tsv` for a setting; Nakawari's `docs/EXPERIMENTS.md`, `docs/experiments/` and `docs/BASELINES.md` for what was measured. Cite the doc and section you rely on.
 
 ## The three rules that are absolute
 

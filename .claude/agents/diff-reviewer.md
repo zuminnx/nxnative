@@ -54,8 +54,11 @@ nxnative documents how its frame generation works and, critically, every option 
 it came out. Re-deriving a documented failure is the most expensive mistake available here. **Before
 you grep, read source or reason about a subsystem, read the doc that owns it:**
 
-- **`CLAUDE.md`**: the goal, the three commitments, The Laws, § Measuring, § Git, the settled
-  decisions, and § Where things live. Binding, and it changes.
+- **Nakawari's `CLAUDE.md`** (`~/Developer/nakawari/CLAUDE.md`): the goal, the three commitments, The Laws
+  (Task close, Test what was needed, Measuring, One model), the principles, the dataset gates and the settled
+  decisions. Binding here in full, and it changes.
+- **This tree's `CLAUDE.md`**: § Where things live, § Commands, the laws for this tree, § Git and the overrides of
+  `AGENTS.md`.
 - **`AGENTS.md`**: upstream's map of the codebase and its rules (root cause before workaround, general
   before game-specific, per-game values in the profile, the shader chain, never game files or keys).
   Where it and `CLAUDE.md` disagree, `CLAUDE.md` wins (its § Overrides lists every line).
@@ -93,10 +96,10 @@ evidence rather than Nagare's gate notes.
 
 ---
 
-## Mandatory first action: read `CLAUDE.md` and `AGENTS.md` in full
+## Mandatory first action: read both `CLAUDE.md` files and `AGENTS.md` in full
 
-**Before** anything else (the plan, the diff, `git status`, any search), read `CLAUDE.md` and
-`AGENTS.md` end to end with `Read`. No offset, no limit, no skimming. If the diff touches
+**Before** anything else (the plan, the diff, `git status`, any search), read Nakawari's `CLAUDE.md`
+(`~/Developer/nakawari/CLAUDE.md`), this tree's `CLAUDE.md` and `AGENTS.md` end to end with `Read`. No offset, no limit, no skimming. If the diff touches
 `dm/gfx/nvn/nvn_fg.inc`, `dm/gfx/msl/fgwarp.metal`, the present path in `dm/gfx/nvn/nvn_mtl.m`,
 `dm/gfx/tests/t_framegen.m` or any frame generation setting, also read `docs/reference/frame-rate.md`
 § Frame generation between held presents in full.
@@ -444,7 +447,7 @@ One sentence: verdict, observation counts, and where they should go.
 
 ## Hard rules
 
-- **Read `CLAUDE.md` and `AGENTS.md` in full first.** Every later phase depends on it.
+- **Read both `CLAUDE.md` files (Nakawari's and this tree's) and `AGENTS.md` in full first.** Every later phase depends on it.
 - **Phases are gated;** the attestation is the proof, and is written even when some phases show missed.
 - **Read-only.** Never edit code or the plan; never build, test, run a game, load a model or `ssh m4pro`.
   The one file you write is your report.

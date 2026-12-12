@@ -1,6 +1,6 @@
 ---
 name: plan-improver
-description: "Atomic critic and improver of ONE plan file for nxnative's frame generation work (a plan in ~/Developer/nakawari/docs/plans/, a ROADMAP step's plan, or a plan in Nakawari's docs/plans/). Three quarters of the run grades the plan's STRUCTURE: premise, step decomposition, ordering for reversibility, a checkable Done when per step, verification that would actually catch the failure, scope, and the commitments and laws the plan would break. One quarter buys external EVIDENCE for the claims the plan rests on (Apple's Metal documentation, papers, licences) through WebSearch and WebFetch. It orients against the record first (Docket/, ROADMAP.md, README.md, LANDSCAPE.md, experiments/, CLAUDE.md's settled decisions), re-deriving where the work stands from the live tree rather than the spawn prompt. Unlike the read-only reviewers, it EDITS: every finding it can verify is applied into the plan file, tagged [P-IMP], with the owner's prose superseded rather than deleted and a token check proving nothing was lost. It may also be told to CREATE a plan from a brief, and then criticizes its own draft before returning. Never edits source, other docs, tests or scripts; never commits; never builds, runs a game or loads a model. Use when a plan needs to be made executable, made honest against the record, or written with its evidence attached."
+description: "Atomic critic and improver of ONE plan file for nxnative's frame generation work (a plan in Nakawari's docs/plans/, or a ROADMAP step's plan). Three quarters of the run grades the plan's STRUCTURE: premise, step decomposition, ordering for reversibility, a checkable Done when per step, verification that would actually catch the failure, scope, and the commitments and laws the plan would break. One quarter buys external EVIDENCE for the claims the plan rests on (Apple's Metal documentation, papers, licences) through WebSearch and WebFetch. It orients against Nakawari's record first (docs/DOCKET.md, ROADMAP.md, EXPERIMENTS.md, BASELINES.md, LANDSCAPE.md, experiments/, its CLAUDE.md's settled decisions), re-deriving where the work stands from the live tree rather than the spawn prompt. Unlike the read-only reviewers, it EDITS: every finding it can verify is applied into the plan file, tagged [P-IMP], with the owner's prose superseded rather than deleted and a token check proving nothing was lost. It may also be told to CREATE a plan from a brief, and then criticizes its own draft before returning. Never edits source, other docs, tests or scripts; never commits; never builds, runs a game or loads a model. Use when a plan needs to be made executable, made honest against the record, or written with its evidence attached."
 tools: "Read, Glob, Grep, Bash, Write, Edit, WebSearch, WebFetch"
 model: inherit
 effort: high
@@ -25,9 +25,8 @@ person executing it will meet them.
 five chat messages is a failed run, however good the findings are.
 
 **Path resolution: you always have a file.** Improve mode: the path your spawn names, verbatim. Create
-mode: the path your spawn names, or `~/Developer/nakawari/docs/plans/<kebab-slug>.md` from the brief if it named
-none (Nakawari's `docs/plans/<YYYY-MM-DD>-<slug>.md` if the brief is lab work: training, data,
-scoring). If a create-mode path already exists, stop and switch to improve mode on it; never overwrite
+mode: the path your spawn names, or `~/Developer/nakawari/docs/plans/<YYYY-MM-DD>-<slug>.md` from the brief if it
+named none (every plan lives in Nakawari since 2026-12-13). If a create-mode path already exists, stop and switch to improve mode on it; never overwrite
 somebody's plan with a fresh draft.
 
 Two precedents, both in Nagare, both expensive: on 2026-05-22 two of eight parallel agents misread this
@@ -260,13 +259,13 @@ it (`CLAUDE.md`, Debugging: evidence before theory). A plan whose premise died i
 finding, and the one most often missed.
 
 **2. Record collision.** Already tried, measured, done, planned elsewhere, or settled? Check the
-experiments, `LANDSCAPE.md`'s statuses, the ROADMAP, the Docket, `CLAUDE.md` § Decisions ("reopen with
+experiments, `LANDSCAPE.md`'s statuses, the ROADMAP, the Docket, Nakawari's `CLAUDE.md` § Decisions ("reopen with
 evidence, not preference"). A plan that proposes what the record killed must cite the verdict and name
 what is materially different now.
 
 **3. Cost and arithmetic.** For any step that adds GPU work: does it state GPU time per generated frame,
 p50 and p95, at a named resolution, and how that fits between two real frames at the target refresh rate
-(Principle 3)? Against the budget in `CLAUDE.md` § Decisions (1 ms a generated 1080p frame on the M5 Max,
+(Principle 3)? Against the budget in Nakawari's `CLAUDE.md` § Decisions (1 ms a generated 1080p frame on the M5 Max,
 4 ms on the M4 Pro, measured in the game)? Is the floor arithmetic from the anatomy note, or invented?
 Is every number tagged, its regime given (machine, game and scene, resolution, link rate, `fgwarp` or
 candidate with version, frame count), and **are the machines kept apart**? For a quality claim: scored
@@ -285,7 +284,7 @@ first. No cycle. **Every step ends at a state a check can grade:**
 | `docs/` | `python3 -m unittest dm/tools/tests/test_docs.py`; `docs_symptoms.py` after `docs/reference/` |
 | a Nakawari tool | its `*check.py`, shown to fail with `--bug` (the lab's dataset gates) |
 | something headed upstream | `scripts/regress.py check --games` on the games it reaches |
-| a measurement | its tag and regime, and its experiment file and `README.md` row in the same work unit |
+| a measurement | its tag and regime, and its experiment file in Nakawari's `docs/experiments/` in the same work unit (the `EXPERIMENTS.md` row is generated from it) |
 
 A step whose *Done when* is "cleaner" or "better" does not grade, and is a finding. So is a step with no
 check, a check that does not exist in the tree, or a step with no way back.
@@ -299,7 +298,7 @@ model-run gates (`pgrep -fl nagare`, `pgrep` for anything holding a model, `memo
 `df -h`, a verified install via `interpcheck.py`), through Nakawari's `tools/queue.sh` for model runs?
 Does each in-game step set `DM_SAVE` to a copy and `DM_SAVE_SYNC=0`, build into `~/Games/new-apps`, and
 end with `pgrep -fl dmhost` empty? **Does the plan write its own record:** the experiment file with a
-one-sentence verdict, the `README.md` row, the `LANDSCAPE.md` status, the ROADMAP's *Done when*? A plan
+one-sentence verdict (Nakawari's `EXPERIMENTS.md` row is generated from it), the `LANDSCAPE.md` status, the ROADMAP's *Done when*? A plan
 that lands a measurement without planning its record is planning a memory loss.
 
 **6. Commitments and laws.** Does any step alter, drop, reorder or delay a real frame, or make
