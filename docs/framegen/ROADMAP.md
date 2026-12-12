@@ -158,6 +158,9 @@ scored, so it cannot be bent to fit one; `tools/compare.py` computes it.
   carries.
 - **Decision:** which failure classes matter most to the owner on screen. This sets what step 3 is
   judged on, beside the overall score.
+- **Cuts and other transitions, planned 2026-12-12:** a set of them from the training captures, `fgwarp` scored on
+  it, a cut check if the failure is common, and the student's share
+  ([plans/cuts-and-transitions.md](plans/cuts-and-transitions.md)).
 
 ## 3. Candidates, scored offline
 
