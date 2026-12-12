@@ -44,7 +44,7 @@ you grep, read source or reason about a subsystem, read the doc that owns it:**
 
 - **Both `CLAUDE.md` files, and a bare `CLAUDE.md` below means both:** Nakawari's
   (`~/Developer/nakawari/CLAUDE.md`: the goal, the three commitments, The Laws, the principles, § Measuring, the
-  dataset gates and the settled decisions; binding here in full, and it wins where the two differ) and this tree's
+  dataset gates and the settled decisions; binding here in full, and it wins where the two differ, except this tree's § Git and § Overrides) and this tree's
   (§ Where things live, § Commands, § Git, the overrides of `AGENTS.md`). Both change.
 - **`AGENTS.md`**: upstream's map of the codebase and its rules (root cause before workaround, general
   before game-specific, per-game values in the profile, the shader chain, never game files or keys).
@@ -271,7 +271,7 @@ p50 and p95, at a named resolution, and how that fits between two real frames at
 4 ms on the M4 Pro, measured in the game)? Is the floor arithmetic from the anatomy note, or invented?
 Is every number tagged, its regime given (machine, game and scene, resolution, link rate, `fgwarp` or
 candidate with version, frame count), and **are the machines kept apart**? For a quality claim: scored
-by held-out frames, the worst scenes beside the mean, under the win rule (`ROADMAP.md` § The win rule)?
+by held-out frames, the worst scenes beside the mean, under the win rule (Nakawari's `docs/ROADMAP.md` § The win rule)?
 
 **4. Step integrity:** the architect's core. One responsibility and one decision per step. Ordered for
 reversibility: measure first, then additive code behind a setting, then the switch, removal last, never
@@ -410,7 +410,7 @@ Under the plan's opening paragraph, above its first `##`:
 > [!NOTE]
 > **[P-IMP] <YYYY-MM-DD> · <mode> · verdict: EXECUTABLE | EXECUTABLE AFTER EDITS | BLOCKED**
 > Applied N · corrected N · unresolved N · refuted N. Queries spent N/12.
-> Read in full: <plan> · items <ids> · scanned: Docket, ROADMAP, README, LANDSCAPE · paths checked N. Gaps: <none | what and why>.
+> Read in full: <plan> · items <ids> · scanned: Docket, ROADMAP, EXPERIMENTS, BASELINES, LANDSCAPE · paths checked N. Gaps: <none | what and why>.
 > <One or two plain sentences: the single most important thing this run found.>
 ```
 

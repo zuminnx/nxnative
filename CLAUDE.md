@@ -19,10 +19,10 @@
 > before game-specific, profiles, the shader chain, never game files or keys). Where this file and `AGENTS.md`
 > disagree, this file wins, and § Overrides lists every such line.
 
-Nakawari's rulebook, loaded with this file (Claude Code imports a file named on a line of its own; the first time, it
-asks the owner to approve an import from outside this repo). **Its paths (`docs/...`, `tools/...`, `sets/...`) are
-Nakawari's**, under `~/Developer/nakawari`. **Where the two files differ, Nakawari's wins**, except § Git and § Overrides
-here, which are this tree's own.
+Nakawari's rulebook, loaded with this file (Claude Code imports a file named on a line of its own; the first
+time, it asks the owner to approve an import from outside this repo). **Its paths (`docs/...`, `tools/...`,
+`sets/...`) are Nakawari's**, under `~/Developer/nakawari`. **Where the two files differ, Nakawari's wins**,
+except § Git and § Overrides here, which are this tree's own.
 
 @~/Developer/nakawari/CLAUDE.md
 
@@ -87,28 +87,29 @@ that does not follow the import above:
 - **Subagents:** at most 3 at once; each spawn gets the branch, the paths and the rules that apply to its task (an
   agent inherits no context).
 
-The ones a change to this tree meets most, in full (the same text as Nakawari's, plus what this tree adds):
+The ones a change to this tree meets most, in full, as they apply to this tree (where a wording differs from
+Nakawari's, Nakawari's wins):
 
 **Saves are never at risk.** Every test run sets `DM_SAVE` to a copy and `DM_SAVE_SYNC=0`. Never point a test build at
 `~/Library/Application Support/nxnative/<title ID>/save` or at iCloud sync. Back up a save before anything the owner
-plays on it. WHY: the saves sync to the owner's iPad
-through iCloud, and one bad sync spreads to both devices.
+plays on it. WHY: the saves sync to the owner's iPad through iCloud, and one bad sync spreads to both devices.
 
 **Test builds are kept out of reach until they are safe.** Build into scratch or `~/Games/new-apps`, say plainly when
 one is safe to open, and replace an app in `/Applications` only with the owner's go-ahead. WHY: the owner has opened a
 test build while it was still being tested.
 
 **Leave the machine as you found it.** After every game run, `pgrep -fl dmhost` is empty. Before any GPU or build
-work, `pgrep -fl nagare`: a Nagare benchmark is a measurement, and its numbers break under load, so wait for it or ask.
-When the owner says wait, run nothing. WHY: an orphaned `dmhost` once ran for hours beside a Nagare measurement.
+work, check `pgrep -fl nagare`: a Nagare benchmark is a measurement, and its numbers break under load, so wait for
+it or ask. When the owner says wait, run nothing. WHY: an orphaned `dmhost` once ran for hours beside a Nagare
+measurement.
 
-**A green exit code is not a build.** Read the log tail for `error:`. A shader is proven by the GPU test or a game run,
-never by `xcrun metal -c` alone.
+**A green exit code is not a build.** Read the log tail for `error:` and `[RED]` lines; a step that printed failures
+and exited 0 is a bug in the step. A shader is proven by the GPU test or a game run, never by `xcrun metal -c` alone.
 
 **Comments follow the file's own style.** Upstream's comments say why, in full sentences, at the line they explain;
-match that. In this tree's code, no measurement goes in a comment (upstream's style; Nakawari's own tools may keep the
-one number that explains a line): measurements go in Nakawari's docs. WHY: code that reads like upstream's is code upstream
-can take.
+match that. In this tree's code, no measurement goes in a comment (upstream's style; Nakawari's own tools may
+keep the one number that explains a line): measurements go in Nakawari's docs. WHY: code that reads like
+upstream's is code upstream can take.
 
 **When a change here is measured, the record is written in Nakawari** (its `docs/experiments/`, in the same work
 unit), never in this repo.
@@ -157,7 +158,7 @@ The work's other decisions are Nakawari's `CLAUDE.md` § Decisions.
 | A plan, an experiment, a dataset | Nakawari's `docs/HOME.md` |
 | Change when or how often frames are generated | `dm/gfx/nvn/nvn_fg.inc`, then the display link side in `nvn_mtl.m` |
 | Change how a frame is synthesized | `dm/gfx/msl/fgwarp.metal`, scored offline first (Nakawari's `docs/BASELINES.md`) |
-| Change how frames are captured | `nvn_mtl.m` (`DM_BURST`, `DM_RECORD`), then Nakawari's `docs/capture.md` |
+| Change how frames are captured | `nvn_mtl.m` (`DM_BURST`), then Nakawari's `docs/capture.md` (every capture feature and its branch) |
 | A crash, `[RED]` line or wrong picture | `docs/agents/symptoms.md` (upstream's symptom index) |
 | A setting's meaning | `docs/env_switches.tsv` |
 | Build or run a game | § Commands, then § The Laws for this tree |

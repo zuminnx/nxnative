@@ -56,7 +56,7 @@ you grep, read source or reason about a subsystem, read the doc that owns it:**
 
 - **Both `CLAUDE.md` files, and a bare `CLAUDE.md` below means both:** Nakawari's
   (`~/Developer/nakawari/CLAUDE.md`: the goal, the three commitments, The Laws, the principles, § Measuring, the
-  dataset gates and the settled decisions; binding here in full, and it wins where the two differ) and this tree's
+  dataset gates and the settled decisions; binding here in full, and it wins where the two differ, except this tree's § Git and § Overrides) and this tree's
   (§ Where things live, § Commands, § Git, the overrides of `AGENTS.md`). Both change.
 - **`AGENTS.md`**: upstream's map of the codebase and its rules (root cause before workaround, general
   before game-specific, per-game values in the profile, the shader chain, never game files or keys).
