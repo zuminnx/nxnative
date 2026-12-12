@@ -42,8 +42,10 @@ nxnative documents how its frame generation works and, critically, every option 
 it came out. Re-deriving a documented failure is the most expensive mistake available here. **Before
 you grep, read source or reason about a subsystem, read the doc that owns it:**
 
-- **`CLAUDE.md`**: the goal, the three commitments, The Laws, § Measuring, § Git, the settled
-  decisions, and § Where things live. Binding, and it changes.
+- **Both `CLAUDE.md` files, and a bare `CLAUDE.md` below means both:** Nakawari's
+  (`~/Developer/nakawari/CLAUDE.md`: the goal, the three commitments, The Laws, the principles, § Measuring, the
+  dataset gates and the settled decisions; binding here in full, and it wins where the two differ) and this tree's
+  (§ Where things live, § Commands, § Git, the overrides of `AGENTS.md`). Both change.
 - **`AGENTS.md`**: upstream's map of the codebase and its rules (root cause before workaround, general
   before game-specific, per-game values in the profile, the shader chain, never game files or keys).
   Where it and `CLAUDE.md` disagree, `CLAUDE.md` wins (its § Overrides lists every line).
@@ -223,10 +225,10 @@ ls ~/Developer/nakawari/docs/plans/ ~/Developer/nakawari/docs/experiments/ ~/Dev
 git -C ~/Developer/nakawari log --oneline -10    # when the plan reaches the lab
 ```
 
-Then read: **`CLAUDE.md` in full** (binding, and it changes) · `AGENTS.md` · **`~/Developer/nakawari/docs/docket/`**, every open
+Then read: **both `CLAUDE.md` files in full** (Nakawari's and this tree's; binding, and they change) · `AGENTS.md` · **`~/Developer/nakawari/docs/docket/`**, every open
 item · `~/Developer/nakawari/docs/ROADMAP.md` (which step is live: the first whose *Done when* is unmet) ·
 `~/Developer/nakawari/docs/EXPERIMENTS.md` and `BASELINES.md` (baselines and the experiments table) · `~/Developer/nakawari/docs/LANDSCAPE.md` (every
-option and its status) · for lab work, Nakawari's `CLAUDE.md` and its plans.
+option and its status) · Nakawari's `docs/plans/`.
 
 The tables and indexes are the **scan layer**; experiment files, research notes and plans are the
 **read layer**, read in full when the plan cites them, when you cite them, or when the plan's success
@@ -294,8 +296,8 @@ frame shows only as a stutter. So: is every new test's expected value **from the
 hand-worked warp, a known motion), and **shown to fail on a deliberate bug** before it counts? Does any
 test assert wall-clock time? Does the plan tune against the eval set, or train on it? Does an offline
 score stand in for the in-game verdict (Principle 1: end-to-end decides)? Does each run step pass the
-model-run gates (`pgrep -fl nagare`, `pgrep` for anything holding a model, `memory_pressure -Q`,
-`df -h`, a verified install via `interpcheck.py`), through Nakawari's `tools/queue.sh` for model runs?
+model-run gates of the machine it runs on (Nakawari's `docs/MACHINES.md` § The gates: `pgrep -fl nagare`, nothing
+else holding a model, memory and disk headroom, a verified install), one model run at a time?
 Does each in-game step set `DM_SAVE` to a copy and `DM_SAVE_SYNC=0`, build into `~/Games/new-apps`, and
 end with `pgrep -fl dmhost` empty? **Does the plan write its own record:** the experiment file with a
 one-sentence verdict (Nakawari's `EXPERIMENTS.md` row is generated from it), the `LANDSCAPE.md` status, the ROADMAP's *Done when*? A plan

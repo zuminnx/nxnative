@@ -19,7 +19,10 @@
 > before game-specific, profiles, the shader chain, never game files or keys). Where this file and `AGENTS.md`
 > disagree, this file wins, and § Overrides lists every such line.
 
-Nakawari's rulebook, loaded with this file (Claude Code imports a file named on a line of its own):
+Nakawari's rulebook, loaded with this file (Claude Code imports a file named on a line of its own; the first time, it
+asks the owner to approve an import from outside this repo). **Its paths (`docs/...`, `tools/...`, `sets/...`) are
+Nakawari's**, under `~/Developer/nakawari`. **Where the two files differ, Nakawari's wins**, except § Git and § Overrides
+here, which are this tree's own.
 
 @~/Developer/nakawari/CLAUDE.md
 
@@ -36,8 +39,8 @@ for the case in front of you, its WHY is the only latitude you have: honor the i
 - **Every device upstream supports keeps frame generation.** Upstream also runs on A17 Pro iPhones and M1-or-later
   iPads: a candidate that cannot meet its budget there falls back to `fgwarp` on them, and is never the reason those
   devices lose frame generation.
-- **Settings** (`DM_FRAMEGEN`, `DM_FRAMEGEN_SCALE`, `DM_PRESENT_LINK`, `DM_BURST`, …): `docs/env_switches.tsv`.
-  `DM_RECORD` and its ring mode are on the branches `framegen/dm-record` and `framegen/record-ring`, not yet merged.
+- **Settings** (`DM_FRAMEGEN`, `DM_FRAMEGEN_SCALE`, `DM_PRESENT_LINK`, `DM_BURST`, …): `docs/env_switches.tsv`. The
+  capture features and the branches they are on: Nakawari's `docs/capture.md`.
 
 ### Where things live
 
@@ -45,7 +48,7 @@ for the case in front of you, its WHY is the only latitude you have: honor the i
   lines.
 - `dm/gfx/msl/fgwarp.metal`: the synthesizer.
 - `dm/gfx/nvn/nvn_mtl.m`: the display link and the present path (`g_fg_owe`, `hold_ticks`, `mtl_link_rate`), and the
-  capture feature `DM_BURST` (`DM_RECORD` too, on its branches).
+  capture features (`DM_BURST`; the rest in Nakawari's `docs/capture.md`).
 - `dm/gfx/tests/t_framegen.m`: the GPU test, and `t_framegen eval`, which runs `fgwarp` over frames from disk for
   Nakawari's scorer.
 - `docs/framegen/README.md` and `Docket/`: gone to Nakawari; the README there points the way.
@@ -84,10 +87,11 @@ that does not follow the import above:
 - **Subagents:** at most 3 at once; each spawn gets the branch, the paths and the rules that apply to its task (an
   agent inherits no context).
 
-The ones a change to this tree meets most, in full:
+The ones a change to this tree meets most, in full (the same text as Nakawari's, plus what this tree adds):
 
 **Saves are never at risk.** Every test run sets `DM_SAVE` to a copy and `DM_SAVE_SYNC=0`. Never point a test build at
-`~/Library/Application Support/nxnative/<title ID>/save` or at iCloud sync. WHY: the saves sync to the owner's iPad
+`~/Library/Application Support/nxnative/<title ID>/save` or at iCloud sync. Back up a save before anything the owner
+plays on it. WHY: the saves sync to the owner's iPad
 through iCloud, and one bad sync spreads to both devices.
 
 **Test builds are kept out of reach until they are safe.** Build into scratch or `~/Games/new-apps`, say plainly when
@@ -96,13 +100,14 @@ test build while it was still being tested.
 
 **Leave the machine as you found it.** After every game run, `pgrep -fl dmhost` is empty. Before any GPU or build
 work, `pgrep -fl nagare`: a Nagare benchmark is a measurement, and its numbers break under load, so wait for it or ask.
-WHY: an orphaned `dmhost` once ran for hours beside a Nagare measurement.
+When the owner says wait, run nothing. WHY: an orphaned `dmhost` once ran for hours beside a Nagare measurement.
 
 **A green exit code is not a build.** Read the log tail for `error:`. A shader is proven by the GPU test or a game run,
 never by `xcrun metal -c` alone.
 
 **Comments follow the file's own style.** Upstream's comments say why, in full sentences, at the line they explain;
-match that. Measurements go in Nakawari's docs, not in comments. WHY: code that reads like upstream's is code upstream
+match that. In this tree's code, no measurement goes in a comment (upstream's style; Nakawari's own tools may keep the
+one number that explains a line): measurements go in Nakawari's docs. WHY: code that reads like upstream's is code upstream
 can take.
 
 **When a change here is measured, the record is written in Nakawari** (its `docs/experiments/`, in the same work
@@ -148,7 +153,8 @@ The work's other decisions are Nakawari's `CLAUDE.md` § Decisions.
 
 | Intent | First action |
 |---|---|
-| "What's next?", a plan, an experiment, a dataset | Nakawari: `docs/HOME.md` |
+| "What's next?" | Nakawari's `docs/DOCKET.md`, then its `docs/ROADMAP.md` (the front door: `docs/HOME.md`) |
+| A plan, an experiment, a dataset | Nakawari's `docs/HOME.md` |
 | Change when or how often frames are generated | `dm/gfx/nvn/nvn_fg.inc`, then the display link side in `nvn_mtl.m` |
 | Change how a frame is synthesized | `dm/gfx/msl/fgwarp.metal`, scored offline first (Nakawari's `docs/BASELINES.md`) |
 | Change how frames are captured | `nvn_mtl.m` (`DM_BURST`, `DM_RECORD`), then Nakawari's `docs/capture.md` |
