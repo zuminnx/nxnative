@@ -58,6 +58,7 @@ route around the rule.**
 
 | Where | Owns |
 |---|---|
+| `Docket/` | the few things that are completely necessary, one file each (below) |
 | `AGENTS.md` | upstream's map of the codebase and its rules |
 | `docs/reference/frame-rate.md` § Frame generation between held presents | how upstream's frame generation works, and its fixes |
 | `docs/env_switches.tsv` (`DM_FRAMEGEN`, `DM_FRAMEGEN_SCALE`, `DM_PRESENT_LINK`) | every setting, with what it does |
@@ -68,6 +69,11 @@ route around the rule.**
 
 `docs/framegen/` is also the owner's Obsidian vault; its `.obsidian/` folder is editor state and is
 ignored.
+
+**`Docket/` holds only what is completely necessary**: work the project cannot do without, opened by the owner.
+Ideas, options and plans go to `LANDSCAPE.md`, `ROADMAP.md` and `plans/`, never here. One file an item, named
+`D<n> - <small explanation>.md`, numbered in order and never reused. Each says what, why it is necessary, where it
+stands, and *Done when*. Only the owner opens or closes an item; a closed item stays, marked done with its date.
 
 **When a measurement lands, the record changes in the same work unit.** A finished experiment writes
 its file under `docs/framegen/experiments/` before the work is done, with a one-sentence verdict.
@@ -218,8 +224,8 @@ outcome-first report.
   `upstream/main` into `framegen-ml`; **never rebase or force-push `framegen-ml`**. WHY: it is the base
   every other branch stands on.
 - **Upstream pull requests and issues are opened only with the owner's explicit go-ahead.** A pull
-  request branch is cut from `upstream/main` and gets only the commits it needs, never this file or
-  `docs/framegen/`. It follows upstream's `CONTRIBUTING.md`: one change, rebased, GPU tests run here,
+  request branch is cut from `upstream/main` and gets only the commits it needs, never this file,
+  `Docket/` or `docs/framegen/`. It follows upstream's `CONTRIBUTING.md`: one change, rebased, GPU tests run here,
   `scripts/regress.py check --games` on the games it reaches. Upstream asks for an issue first for a
   second implementation of an existing path, or for over about 1,000 lines; a learned synthesizer is
   both.
@@ -256,7 +262,7 @@ Open, and the owner's call: which training data a shipped set of weights may com
 | Change when or how often frames are generated | `dm/gfx/nvn/nvn_fg.inc`, then the display link side in `nvn_mtl.m` |
 | Change how a frame is synthesized | `dm/gfx/msl/fgwarp.metal`, scored offline first (§ Measuring) |
 | Any quality or speed idea | `docs/framegen/ROADMAP.md` for where it fits, then `README.md`: what has been tried, and the baseline it must beat |
-| "What's next?" | `docs/framegen/ROADMAP.md`: the first step whose *Done when* is not met |
+| "What's next?" | `Docket/` first: its open items; then `docs/framegen/ROADMAP.md`, the first step whose *Done when* is not met |
 | A crash, `[RED]` line or wrong picture | `docs/agents/symptoms.md` (upstream's symptom index) |
 | A setting's meaning | `docs/env_switches.tsv` |
 | Build or run a game | § Commands, then § The Laws on saves, test builds and load |
