@@ -347,7 +347,7 @@ void dm_gfx_quit_begin(void);   // hle_nvn.c: the process is about to end (the g
 enum { DM_QUIT_ARCH_MS = 10000 };   // what any end of the process the host controls gives the pipeline archive's write (atexit, the graceful exit): a file of 900 bases took 1.8-4 s on Macs
 void dm_gfx_enter(void); void dm_gfx_leave(void);   // hle_nvn.c: the gate dm_gfx_suspend closes, for graphics layers other than NVN (dm/gfx/vk)
 void dm_gfx_shot_at(long k, const char *path);   // graphics side: screenshot of the k-th frame after the current presented frame (nvn_mtl.m)
-int dm_gfx_burst(int frames);   // graphics side: save the next frames presented frames (0: DM_BURST_FRAMES, else 120) in a new numbered folder under DM_BURST; the count started, 0 if none (nvn_mtl.m)
+int dm_gfx_burst(int frames);   // graphics side: save the next frames presented frames (0: DM_BURST_FRAMES, else 120; with DM_BURST_MODE=gpk, 0 is DM_BURST_S seconds and returns 1) in a new numbered folder under DM_BURST; the count started, 0 if none (nvn_mtl.m)
 int dm_gfx_burst_left(void);    // graphics side: the presented frames the running burst has still to save, 0 when none runs
 int dm_gfx_burst_writing(void); // graphics side: the frames of bursts saved but not yet written to the folder
 int dm_gfx_record_toggle(void);   // graphics side: DM_RECORD starts a session or stops the running one; 1 start asked, 0 stop asked, -1 DM_RECORD off (nvn_record.inc)

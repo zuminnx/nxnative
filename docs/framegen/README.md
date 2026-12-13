@@ -37,6 +37,11 @@ and generating it from its two neighbours, 118 held-out frames a scene.
   only footage an eval set may be cut from; the button's are selected. The rules (the window, merged triggers, gaps,
   the timer's draws from its seed) are those of Nakawari's burst layer, so a clip means the same from either machine
   (Nakawari's `docs/plans/2026-12-11-replay-buffer.md`). Same GPU test, its `ring_` cases.
+- **`DM_BURST_MODE=gpk` (2026-12-13):** a capture burst is the presents of `DM_BURST_S` seconds (5) at any frame rate,
+  each compressed on the GPU as the ring's are, held in memory (`DM_BURST_MEM_GB`, 8) and written behind the game; raw
+  bursts stopped at 240 frames, 2 s at 120 fps, because the game waited for the NAS beyond that. The bursts' rule stays:
+  a present waits for a busy encoder rather than lose its frame (up to 100 ms). Nakawari's `pack_bursts.py` turns a gpk
+  burst into the same PNG frames and `burst.json`. Same GPU test, its `burst_` cases.
 
 ## Baselines
 

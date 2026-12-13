@@ -2,7 +2,8 @@
 // must hold, worked out here from the pictures presented: every presented frame's shown pixels, in order, cut into segments; the crop and nothing outside it; a gap, never
 // a wait, when the writer is behind; no recording at all with frame generation on; a clean stop when the disk is "full"; and sessions the toggle starts and stops, each its
 // own folder holding exactly the frames presented while it ran, numbered from 0. Ring mode (the ring_ cases) is checked the same way, against gpk.h, the format's CPU
-// reference, which decodes every saved frame: a clip holds exactly the frames presented in [T - N, T], each decoded bit for bit to the picture presented.
+// reference, which decodes every saved frame: a clip holds exactly the frames presented in [T - N, T], each decoded bit for bit to the picture presented. Bursts in
+// memory (DM_BURST_MODE=gpk, the burst_ cases) hold the presents of their first DM_BURST_S seconds, at any frame rate, decoded the same way.
 #include <dirent.h>
 #define nvn_game_fps nvn_game_fps_mtl_default
 #include "../nvn/nvn_mtl.m"
@@ -347,6 +348,114 @@ static void ring_local_case(void) {
     CHECK("the log says why the clip was not written", said);
     CHECK("the next clip: frames 4 to 7, none a gap", ring_clip("rec-001", 4, 7, ~0u, 0, NULL));
 }
+// ---------- Bursts compressed in memory (DM_BURST_MODE=gpk) ----------
+// A burst holds the presents of its first DM_BURST_S seconds, counted from its first present (the first after the press): present j is in it when t_j - t_0 < S, and
+// the first present at or past S ends it without joining. S = 0.1 s: 10 presents at 100 fps, 25 at 250 fps. Frames are numbered from 0, each decodes by gpk.h bit for
+// bit to the picture presented, and DONE comes last. A count asked for ("burst 7") is exactly that many presents.
+static uint64_t g_bt0, g_bstep;   // the burst cases' host time: present i at g_bt0 + i * g_bstep
+static uint64_t bt(unsigned i) { return g_bt0 + i * g_bstep; }
+static void burst_idle(void) {   // every present so far is stored (a frame or a gap) and handed to the writer
+    for (int i = 0; i < 400; i++) {
+        int busy = 0; for (int k = 0; k < DBURST_ENC; k++) busy |= atomic_load(&g_dburst_enc[k].busy);
+        if (!busy) break;
+        usleep(5000);
+    }
+    dispatch_sync(g_dring_q, ^{});
+}
+static void burst_written(void) { burst_idle(); dispatch_sync(g_dburst_wq, ^{}); dispatch_sync(g_dburst_wq, ^{}); }
+static uint64_t bpresent(const tex_t *t, unsigned i) { g_t = bt(i); uint64_t dt = present(t, NULL); if (dt > g_longest) { g_longest = dt; g_longest_at = i; } burst_idle(); return dt; }
+// Burst `name` holds presents first .. first + n - 1 (pictures pic0 + j), numbered from 0, at their host times; presents gap_first .. gap_last of it (numbered in the
+// burst) as gaps with reason why. Then the line that ends it, capture.json and DONE.
+static int burst_holds(const char *name, unsigned first, unsigned n, unsigned pic0, unsigned gap_first, unsigned gap_last, const char *why) {
+    g_sess = name; char fr[128][256]; int nf = lines("frames.tsv", fr, 128), ok = nf == (int)n + 1;
+    if (!ok) printf("  %s: %d lines in frames.tsv, not %u\n", name, nf, n + 1);
+    long len = 0; char *seg = slurp(name, "seg-00000.gpk", &len); long at = 0; unsigned idx = 0, frames = 0;
+    for (unsigned j = 0; ok && j < n; j++) {
+        unsigned long long rf, gf, ns; char rest[200] = "";
+        ok = sscanf(fr[j], "%llu\t%llu\t%llu\t%199[^\n]", &rf, &gf, &ns, rest) >= 3 && rf == j && ns == bt(first + j);
+        if (j >= gap_first && j <= gap_last) ok = ok && !strcmp(rest, why);
+        else {
+            char want[64]; snprintf(want, sizeof want, "0\t%u\t", idx++); ok = ok && !strcmp(rest, want); frames++;
+            const uint32_t *h = seg && at + 16 <= len ? (const uint32_t *)(seg + at) : NULL;
+            ok = ok && h && h[0] == GPK_MAGIC && h[1] == RW && h[2] == RH && at + 16 + 4 * (long)((h[3] + 31) / 32) <= len;
+            if (ok) {
+                uint8_t bgra[RW * RH * 4], rgba[RW * RH * 4]; rpicture(pic0 + j, rgba);
+                ok = gpk_decode((const uint32_t *)(seg + at + 16), RW, RH, GPK_DEFAULT, bgra) == h[3];
+                for (int p = 0; ok && p < RW * RH; p++) ok = bgra[4 * p] == rgba[4 * p + 2] && bgra[4 * p + 1] == rgba[4 * p + 1] && bgra[4 * p + 2] == rgba[4 * p];
+                at += 16 + 4 * (long)((h[3] + 31) / 32);
+            }
+        }
+        if (!ok) printf("  %s: present %u is not as presented: %s\n", name, j, fr[j]);
+    }
+    if (ok && at != len) { printf("  %s: %ld bytes of segment 0 left over\n", name, len - at); ok = 0; }
+    char cj[160]; snprintf(cj, sizeof cj, "\"presents\": %u, \"frames\": %u, \"gaps\": %u, ", n, frames, n - frames);
+    char done[120]; snprintf(done, sizeof done, "frames\t%u\ngaps\t%u\nwidth\t64\nheight\t16\nformat\tgpk\nend\tcomplete\n", frames, n - frames);
+    ok = ok && strstr(fr[n], "ended: the burst is complete") && has(name, "capture.json", cj) && has(name, "DONE", done)
+         && (!frames || has(name, "segments.tsv", "0\t64\t16\tgpk\ttop_down\t"));
+    if (!ok) printf("  %s: its end, capture.json, DONE or segments.tsv is not as expected\n", name);
+    free(seg); g_sess = "rec-001"; return ok;
+}
+static void burst_time_case(void) {
+    tex_t t[100]; for (unsigned i = 0; i < 100; i++) t[i] = rsource(i);
+    g_bt0 = 1000000000ull; g_bstep = 10000000ull;   // 100 fps
+    for (unsigned i = 0; i < 3; i++) bpresent(&t[i], i);
+    CHECK("a press starts a burst by time", dm_gfx_burst(0) == 1 && dm_gfx_burst_left() == 1);
+    CHECK("a second press while it runs starts nothing", dm_gfx_burst(0) == 0);
+    int lit = 1;
+    for (unsigned i = 3; i <= 12; i++) { bpresent(&t[i], i); lit &= dm_gfx_burst_left() == 1; }
+    CHECK("the light shows the burst through its 10th present", lit);
+    bpresent(&t[13], 13);
+    CHECK("the present 0.1 s after the first ends it", dm_gfx_burst_left() == 0);
+    for (unsigned i = 14; i <= 16; i++) bpresent(&t[i], i);
+    burst_written();
+    CHECK("burst-001: presents 3 to 12, 10 frames at 100 fps", burst_holds("burst-001", 3, 10, 3, ~0u, 0, NULL));
+    CHECK("nothing left to write", dm_gfx_burst_writing() == 0 && atomic_load(&g_dburst_held) == 0);
+    g_bt0 = 3000000000ull; g_bstep = 4000000ull;   // 250 fps, pictures 40 to 79
+    CHECK("the next press starts burst-002", dm_gfx_burst(0) == 1);
+    for (unsigned i = 0; i < 30; i++) bpresent(&t[40 + i], i);
+    burst_written();
+    CHECK("burst-002: 25 frames at 250 fps, the same 0.1 s", burst_holds("burst-002", 0, 25, 40, ~0u, 0, NULL));
+}
+static void burst_count_case(void) {
+    tex_t t[12]; for (unsigned i = 0; i < 12; i++) t[i] = rsource(i);
+    g_bt0 = 1000000000ull; g_bstep = 50000000ull;   // 20 fps: 7 presents span 0.3 s, past DM_BURST_S, which a count overrides
+    CHECK("\"burst 7\" starts a burst of 7", dm_gfx_burst(7) == 7);
+    for (unsigned i = 0; i < 6; i++) bpresent(&t[i], i);
+    CHECK("running after 6", dm_gfx_burst_left() == 1);
+    bpresent(&t[6], 6);
+    CHECK("ended by its 7th present", dm_gfx_burst_left() == 0);
+    for (unsigned i = 7; i < 12; i++) bpresent(&t[i], i);
+    burst_written();
+    CHECK("burst-001: exactly presents 0 to 6", burst_holds("burst-001", 0, 7, 0, ~0u, 0, NULL));
+}
+// The writer held, and memory for RK frames and half of another: the next presents are gaps with their reason, never a wait; the burst is written whole once released
+static void burst_mem_case(void) {
+    tex_t t[12]; for (unsigned i = 0; i < 12; i++) t[i] = rsource(i);
+    g_bt0 = 1000000000ull; g_bstep = 10000000ull;
+    dispatch_semaphore_t h = dispatch_semaphore_create(0); dispatch_async(g_dburst_wq, ^{ dispatch_semaphore_wait(h, DISPATCH_TIME_FOREVER); });
+    CHECK("a burst starts", dm_gfx_burst(0) == 1);
+    for (unsigned i = 0; i <= 10; i++) bpresent(&t[i], i);
+    CHECK("10 presents wait to be written", dm_gfx_burst_writing() == 10);
+    dispatch_semaphore_signal(h); burst_written();
+    CHECK("burst-001: frames 0 to 3, then gaps 4 to 9 with their reason", burst_holds("burst-001", 0, 10, 0, 4, 9, "the frames held for the writer fill DM_BURST_MEM_GB"));
+    CHECK("no present waited (under 20 ms each)", g_longest < 20000000ull);
+}
+// The ring's queue held, so no encoder slot frees: DBURST_ENC presents take the slots, the next waits DBURST_WAIT_MS for one and then is a gap
+static void burst_slots_case(void) {
+    tex_t t[11]; for (unsigned i = 0; i < 11; i++) t[i] = rsource(i);
+    g_bt0 = 1000000000ull; g_bstep = 10000000ull;
+    CHECK("a burst starts", dm_gfx_burst(0) == 1);
+    dispatch_semaphore_t h = dispatch_semaphore_create(0); dispatch_async(g_dring_q, ^{ dispatch_semaphore_wait(h, DISPATCH_TIME_FOREVER); });
+    uint64_t dt[6];
+    for (unsigned i = 0; i < 5; i++) { g_t = bt(i); dt[i] = present(&t[i], NULL); }
+    dispatch_semaphore_signal(h);
+    dt[5] = bpresent(&t[5], 5);
+    for (unsigned i = 6; i <= 10; i++) bpresent(&t[i], i);   // present 10, 0.1 s after the first, ends it
+    burst_written();
+    printf("  presents 0 to 4 took %.1f %.1f %.1f %.1f %.1f ms\n", dt[0] / 1e6, dt[1] / 1e6, dt[2] / 1e6, dt[3] / 1e6, dt[4] / 1e6);
+    CHECK("the fifth present waited for a slot, then gave up", dt[4] >= DBURST_WAIT_MS * 1000000ull && dt[3] < 20000000ull);
+    CHECK("burst-001: frames 0 to 3, present 4 a gap with its reason, then frames 5 to 9", burst_holds("burst-001", 0, 10, 0, 4, 4, "the encoder was still busy with earlier frames after 100 ms (DBURST_WAIT_MS)"));
+}
 static void longest_said(void) { printf("  the longest present: %.2f ms, frame %u\n", g_longest / 1e6, g_longest_at); }
 int main(int argc, char **argv) { @autoreleasepool {
     alarm(15); setbuf(stdout, NULL);
@@ -357,7 +466,14 @@ int main(int argc, char **argv) { @autoreleasepool {
     if (!strcmp(argv[1], "frames")) setenv("DM_RECORD_SEGMENT", "3", 1);
     if (!strcmp(argv[1], "framegen")) { setenv("DM_FRAMEGEN", "1", 1); mkdir(g_dir, 0755); }
     if (!strcmp(argv[1], "full")) setenv("DM_RECORD_MIN_FREE_GB", "1e12", 1);
-    int ring = !strncmp(argv[1], "ring_", 5);
+    int ring = !strncmp(argv[1], "ring_", 5), burst = !strncmp(argv[1], "burst_", 6);
+    if (burst) {   // a capture app: DM_BURST, not DM_RECORD
+        unsetenv("DM_RECORD"); unsetenv("DM_RECORD_AT_START");
+        setenv("DM_BURST", g_dir, 1); setenv("DM_BURST_MODE", "gpk", 1); setenv("DM_BURST_S", "0.1", 1);
+        g_drec_clock = test_clock;
+        if (!strcmp(argv[1], "burst_mem")) { char gb[64]; snprintf(gb, sizeof gb, "%.9f", (RK * rsize(0) + rsize(0) / 2) / 1e9); setenv("DM_BURST_MEM_GB", gb, 1); }
+        if (!strcmp(argv[1], "burst_framegen")) setenv("DM_FRAMEGEN", "1", 1);
+    }
     if (ring) {
         setenv("DM_RECORD_MODE", "ring", 1); setenv("DM_RECORD_CLIP_S", "1", 1); setenv("DM_RECORD_EVERY_MIN", "0", 1); setenv("DM_RECORD_RING_GB", "0.001", 1);
         g_drec_clock = test_clock; g_drec_netfs = test_netfs;
@@ -371,8 +487,9 @@ int main(int argc, char **argv) { @autoreleasepool {
     }
     mtl_init();
     pthread_mutex_lock(&g_pq_mu); g_link_owns_layer = 1; pthread_mutex_unlock(&g_pq_mu);
-    if (strcmp(argv[1], "framegen") && strcmp(argv[1], "ring_framegen")) CHECK("recording on, with present snapshots", mtl_snap_on() && drec_on());
-    if (ring && strcmp(argv[1], "ring_framegen")) {   // gpk's pipelines are built off the present path; the cases' frames start once they are
+    if (burst && strcmp(argv[1], "burst_framegen")) CHECK("gpk bursts on, with present snapshots", mtl_snap_on() && dburst_on());
+    else if (!burst && strcmp(argv[1], "framegen") && strcmp(argv[1], "ring_framegen")) CHECK("recording on, with present snapshots", mtl_snap_on() && drec_on());
+    if ((ring && strcmp(argv[1], "ring_framegen")) || (burst && strcmp(argv[1], "burst_framegen"))) {   // gpk's pipelines are built off the present path; the cases' frames start once they are
         for (int i = 0; i < 2000 && atomic_load(&g_dring_gpu) == 2; i++) usleep(5000);
         CHECK("gpk's pipelines built before the first present", atomic_load(&g_dring_gpu) == 1);
     }
@@ -386,8 +503,17 @@ int main(int argc, char **argv) { @autoreleasepool {
     else if (!strcmp(argv[1], "ring_full")) ring_full_case();
     else if (!strcmp(argv[1], "ring_timer")) ring_timer_case();
     else if (!strcmp(argv[1], "ring_local")) ring_local_case();
+    else if (!strcmp(argv[1], "burst_time")) burst_time_case();
+    else if (!strcmp(argv[1], "burst_count")) burst_count_case();
+    else if (!strcmp(argv[1], "burst_mem")) burst_mem_case();
+    else if (!strcmp(argv[1], "burst_slots")) burst_slots_case();
+    else if (!strcmp(argv[1], "burst_framegen")) {
+        mkdir(g_dir, 0755);
+        CHECK("no gpk bursts with frame generation on", !dburst_on() && dm_gfx_burst(0) == 0);
+        struct stat st; char p[600]; snprintf(p, sizeof p, "%s/burst-001", g_dir); CHECK("no burst folder", stat(p, &st) != 0);
+    }
     else return 2;
-    if (ring) longest_said();
+    if (ring || burst) longest_said();
     char cmd[600]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", g_dir); if (system(cmd)) {}
     printf("recording: %d checks, %d failed\n", checks, failed); return failed != 0;
 } }

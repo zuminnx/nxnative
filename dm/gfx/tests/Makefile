@@ -567,6 +567,13 @@ check_t_record: t_record
 	MTL_DEBUG_LAYER=1 ./t_record ring_timer
 	MTL_DEBUG_LAYER=1 ./t_record ring_local
 	MTL_DEBUG_LAYER=1 ./t_record ring_framegen
+	MTL_DEBUG_LAYER=1 DM_NVN_ENC_THREAD=0 ./t_record burst_time
+	MTL_DEBUG_LAYER=1 DM_NVN_ENC_THREAD=1 ./t_record burst_time
+	MTL_DEBUG_LAYER=1 ./t_record burst_count
+	MTL_DEBUG_LAYER=1 DM_NVN_ENC_THREAD=0 ./t_record burst_mem
+	MTL_DEBUG_LAYER=1 DM_NVN_ENC_THREAD=1 ./t_record burst_mem
+	MTL_DEBUG_LAYER=1 ./t_record burst_slots
+	MTL_DEBUG_LAYER=1 ./t_record burst_framegen
 .PHONY: check_t_present_snap
 check_t_present_snap: t_present_snap
 	DM_NVN_ENC_THREAD=1 MTL_DEBUG_LAYER=1 ./t_present_snap suspend

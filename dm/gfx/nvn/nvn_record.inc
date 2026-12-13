@@ -158,12 +158,13 @@ static dispatch_queue_t g_dring_q, g_dring_wq;   // the ring's queue (compressed
 static MTLSharedEventListener *g_dring_ls;
 static id<MTLComputePipelineState> g_dring_ps[5]; static id<MTL4ArgumentTable> g_dring_args;
 static _Atomic int g_dring_gpu = -1;   // gpk's pipelines: -1 not asked for, 2 being built (on the ring's queue), 1 ready, 0 failed
-static struct {
+struct gpk_slot {   // a frame being compressed by gpk (the ring's, and DM_BURST_MODE=gpk's)
     id<MTLBuffer> buf;   // the parameters, then rowoff, gbuf and the words (gpk.metal's buffers 0, 2, 1 and 3) at o_row, o_g and o_words
     NSUInteger w, h; size_t o_row, o_g, o_words, bound;
-    _Atomic int busy;   // set by the presenting thread when it takes the slot, cleared by the ring's queue once the frame is in the ring or a gap
-    uint64_t frame, game_frame, ns; int ll;
-} g_dring_enc[DRING_ENC];
+    _Atomic int busy;   // set by the presenting thread when it takes the slot, cleared by the ring's queue once the frame is stored or a gap
+    uint64_t frame, game_frame, ns; int ll; struct dburst *burst;
+};
+static struct gpk_slot g_dring_enc[DRING_ENC];
 enum { DE_FILLED = 1, DE_FROZEN };
 struct dring_clip {
     char name[32], dir[1100], follows[32], failed[1200];   // failed: why the clip could not be written whole ("" when it could)
@@ -243,6 +244,7 @@ static void dring_gap(const char *why) {
     dring_tick(ns);
     pthread_mutex_unlock(&g_dring_mu);
 }
+static id<MTL4ArgumentTable> g_dburst_args;   // DM_BURST_MODE=gpk's own table: a snapshot can be compressed for the ring and for a burst in one encoder
 static int dring_gpu_init(void) {
     NSError *err = nil; id<MTLLibrary> lib = host_lib("gpk", &err);
     static const char *const fn[5] = {"gpk_a", "gpk_r", "gpk_b", "gpk_z", "gpk_c"};
@@ -250,70 +252,88 @@ static int dring_gpu_init(void) {
         id<MTLFunction> f = lib ? [lib newFunctionWithName:@(fn[i])] : nil;
         g_dring_ps[i] = f ? [g_dev newComputePipelineStateWithFunction:f error:&err] : nil;
         if (!g_dring_ps[i] || g_dring_ps[i].maxTotalThreadsPerThreadgroup < 256) {   // every gpk kernel runs threadgroups of 256
-            MLOG("[RED] DM_RECORD: no %s pipeline of 256 threads (%s): every frame is a gap", fn[i], err ? err.description.UTF8String : "too few threads");
+            MLOG("[RED] gpk: no %s pipeline of 256 threads (%s): every frame to compress is a gap", fn[i], err ? err.description.UTF8String : "too few threads");
             return 0;
         }
     }
     MTL4ArgumentTableDescriptor *ad = [MTL4ArgumentTableDescriptor new]; ad.maxTextureBindCount = 1; ad.maxBufferBindCount = 4;
     g_dring_args = [g_dev newArgumentTableWithDescriptor:ad error:&err];
-    if (!g_dring_args) { MLOG("[RED] DM_RECORD: no argument table (%s): every frame is a gap", err.description.UTF8String); return 0; }
+    if (g_dring_args) g_dburst_args = [g_dev newArgumentTableWithDescriptor:ad error:&err];
+    if (!g_dring_args || !g_dburst_args) { MLOG("[RED] gpk: no argument table (%s): every frame to compress is a gap", err.description.UTF8String); return 0; }
     return 1;
+}
+// The ring's queue and the listener on it, which DM_BURST_MODE=gpk shares: the pipelines are built there, and compressed frames are stored from there
+static void gpk_queues(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ g_dring_q = dispatch_queue_create("dm.record.ring", DISPATCH_QUEUE_SERIAL); g_dring_ls = [[MTLSharedEventListener alloc] initWithDispatchQueue:g_dring_q]; });
 }
 // The pipelines are built on the ring's queue, never in a present: built cold, the five took a present past 50 ms (t_record ring_window, the first run on a machine).
 // Presents before they are ready are gaps.
 static void dring_gpu_start(void) {
     int was = -1;
+    gpk_queues();
     if (atomic_compare_exchange_strong(&g_dring_gpu, &was, 2)) dispatch_async(g_dring_q, ^{ atomic_store(&g_dring_gpu, dring_gpu_init()); });
+}
+// A free slot sized for a W x H crop (its buffer is no longer read by the GPU or a queue); 0 with the reason in *why
+static int gpk_slot_fit(struct gpk_slot *s, NSUInteger W, NSUInteger H, const char **why) {
+    if (s->w == W && s->h == H) return 1;
+    NSUInteger ng = H * 3 * ((W + 31) / 32);
+    size_t o_row = 256, o_g = o_row + ((H + 1) * 4 + 255) / 256 * 256, o_words = o_g + (3 * ng * 4 + 255) / 256 * 256, bound = dring_bound_words(W, H);
+    size_t need = o_words + bound * 4;
+    if (!s->buf || s->buf.length < need) {
+        id<MTLBuffer> nb = [g_dev newBufferWithLength:need options:MTLResourceStorageModeShared];
+        if (!nb) { *why = "no memory for an encoder slot"; return 0; }
+        if (s->buf) {
+            pthread_mutex_lock(&g_res_commit_mu);
+            atomic_fetch_sub_explicit(&g_snap_bytes, s->buf.allocatedSize, memory_order_relaxed); [g_snap_res removeAllocation:s->buf]; [g_snap_res commit];
+            pthread_mutex_unlock(&g_res_commit_mu);
+        }
+        snap_res_add(nb); atomic_fetch_add_explicit(&g_snap_bytes, nb.allocatedSize, memory_order_relaxed);
+        s->buf = nb;
+    }
+    s->w = W; s->h = H; s->o_row = o_row; s->o_g = o_g; s->o_words = o_words; s->bound = bound;
+    return 1;
+}
+// gpk's five kernels, in snap_take's command buffer after the snapshot's copy into pic: the crop r of pic compressed into slot s
+static void gpk_encode_slot(id<MTL4ComputeCommandEncoder> ce, id<MTL4ArgumentTable> args, id<MTLTexture> pic, const NSUInteger r[4], struct gpk_slot *s) {
+    uint32_t *pc = s->buf.contents; pc[0] = (uint32_t)r[2]; pc[1] = (uint32_t)r[3]; pc[2] = (uint32_t)r[0]; pc[3] = (uint32_t)r[1];
+    uint64_t a = s->buf.gpuAddress;
+    [args setTexture:pic.gpuResourceID atIndex:0];
+    [args setAddress:a atIndex:0]; [args setAddress:a + s->o_g atIndex:1]; [args setAddress:a + s->o_row atIndex:2]; [args setAddress:a + s->o_words atIndex:3];
+    NSUInteger tx = (s->w + 255) / 256;   // gpk.metal: A and C a threadgroup per 256 pixels of a row, R and Z one per row, B one
+    MTLSize grid[5] = {MTLSizeMake(tx, s->h, 1), MTLSizeMake(s->h, 1, 1), MTLSizeMake(1, 1, 1), MTLSizeMake(s->h, 1, 1), MTLSizeMake(tx, s->h, 1)};
+    [ce barrierAfterEncoderStages:MTLStageBlit beforeEncoderStages:MTLStageDispatch visibilityOptions:MTL4VisibilityOptionDevice];   // after the snapshot's copy
+    for (int i = 0; i < 5; i++) {
+        [ce setComputePipelineState:g_dring_ps[i]]; [ce setArgumentTable:args];
+        [ce dispatchThreadgroups:grid[i] threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+        if (i < 4) [ce barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageDispatch visibilityOptions:MTL4VisibilityOptionDevice];   // each kernel reads the last one's writes
+    }
+}
+// A picture gpk can take: 8-bit RGBA or BGRA, and the snapshot the whole of it; NULL, or the reason it is a gap
+static const char *gpk_unfit(id<MTLTexture> raw, id<MTLTexture> pic) {
+    if (raw.pixelFormat != MTLPixelFormatBGRA8Unorm && raw.pixelFormat != MTLPixelFormatRGBA8Unorm) return "not an 8-bit RGBA or BGRA picture";
+    if (!pic || pic.width != raw.width || pic.height != raw.height || pic.pixelFormat != raw.pixelFormat) return "the snapshot is not the whole picture";
+    int gpu = atomic_load(&g_dring_gpu);
+    if (gpu != 1) { if (gpu < 0) dring_gpu_start(); return gpu ? "the GPU encoder is still being built" : "no gpk pipelines"; }
+    return NULL;
 }
 // In snap_take's command buffer, after the snapshot's copy into pic (the whole of raw, in its non-sRGB format): gpk's five kernels compress the shown crop into a free
 // encoder slot. Returns the slot, or -1 with the present written as a gap; drec_commit(slot, v) hands the slot to the ring's queue once the snapshot's event reaches v.
 static int dring_frame(id<MTL4ComputeCommandEncoder> ce, id<MTLTexture> raw, id<MTLTexture> pic, const int crop[4]) {
-    if (raw.pixelFormat != MTLPixelFormatBGRA8Unorm && raw.pixelFormat != MTLPixelFormatRGBA8Unorm) { dring_gap("not an 8-bit RGBA or BGRA picture"); return -1; }
-    if (!pic || pic.width != raw.width || pic.height != raw.height || pic.pixelFormat != raw.pixelFormat) { dring_gap("the snapshot is not the whole picture"); return -1; }
-    int gpu = atomic_load(&g_dring_gpu);
-    if (gpu != 1) {
-        if (gpu < 0) dring_gpu_start();
-        dring_gap(gpu ? "the GPU encoder is still being built" : "no gpk pipelines"); return -1;
-    }
+    const char *why = gpk_unfit(raw, pic);
+    if (why) { dring_gap(why); return -1; }
     NSUInteger r[4]; present_crop_rect(raw, crop, r);
     int k = -1;
     for (int i = 0; i < DRING_ENC && k < 0; i++) if (!atomic_load_explicit(&g_dring_enc[i].busy, memory_order_acquire)) k = i;
     if (k < 0) { dring_gap("the encoder is still busy with an earlier frame"); return -1; }
-    __typeof__(&g_dring_enc[0]) s = &g_dring_enc[k];
-    if (s->w != r[2] || s->h != r[3]) {   // a free slot's buffer is no longer read by the GPU or the ring's queue
-        NSUInteger W = r[2], H = r[3], ng = H * 3 * ((W + 31) / 32);
-        size_t o_row = 256, o_g = o_row + ((H + 1) * 4 + 255) / 256 * 256, o_words = o_g + (3 * ng * 4 + 255) / 256 * 256, bound = dring_bound_words(W, H);
-        size_t need = o_words + bound * 4;
-        if (!s->buf || s->buf.length < need) {
-            id<MTLBuffer> nb = [g_dev newBufferWithLength:need options:MTLResourceStorageModeShared];
-            if (!nb) { dring_gap("no memory for an encoder slot"); return -1; }
-            if (s->buf) {
-                pthread_mutex_lock(&g_res_commit_mu);
-                atomic_fetch_sub_explicit(&g_snap_bytes, s->buf.allocatedSize, memory_order_relaxed); [g_snap_res removeAllocation:s->buf]; [g_snap_res commit];
-                pthread_mutex_unlock(&g_res_commit_mu);
-            }
-            snap_res_add(nb); atomic_fetch_add_explicit(&g_snap_bytes, nb.allocatedSize, memory_order_relaxed);
-            s->buf = nb;
-        }
-        s->w = W; s->h = H; s->o_row = o_row; s->o_g = o_g; s->o_words = o_words; s->bound = bound;
-    }
+    struct gpk_slot *s = &g_dring_enc[k];
+    if (!gpk_slot_fit(s, r[2], r[3], &why)) { dring_gap(why); return -1; }
     pthread_mutex_lock(&g_dring_mu);   // numbered, timed and marked busy together, so a trigger that follows waits for this frame
     s->frame = g_dring_next++; s->game_frame = atomic_load(&g_cur_frame); s->ns = g_drec_clock(); s->ll = atomic_load(&g_drec_ll);
     atomic_store_explicit(&s->busy, 1, memory_order_release);
     dring_tick(s->ns);   // after the frame is numbered: a timer clip ends with this present
     pthread_mutex_unlock(&g_dring_mu);
-    uint32_t *pc = s->buf.contents; pc[0] = (uint32_t)r[2]; pc[1] = (uint32_t)r[3]; pc[2] = (uint32_t)r[0]; pc[3] = (uint32_t)r[1];
-    uint64_t a = s->buf.gpuAddress;
-    [g_dring_args setTexture:pic.gpuResourceID atIndex:0];
-    [g_dring_args setAddress:a atIndex:0]; [g_dring_args setAddress:a + s->o_g atIndex:1]; [g_dring_args setAddress:a + s->o_row atIndex:2]; [g_dring_args setAddress:a + s->o_words atIndex:3];
-    NSUInteger tx = (s->w + 255) / 256;   // gpk.metal: A and C a threadgroup per 256 pixels of a row, R and Z one per row, B one
-    MTLSize grid[5] = {MTLSizeMake(tx, s->h, 1), MTLSizeMake(s->h, 1, 1), MTLSizeMake(1, 1, 1), MTLSizeMake(s->h, 1, 1), MTLSizeMake(tx, s->h, 1)};
-    [ce barrierAfterEncoderStages:MTLStageBlit beforeEncoderStages:MTLStageDispatch visibilityOptions:MTL4VisibilityOptionDevice];   // after the snapshot's copy
-    for (int i = 0; i < 5; i++) {
-        [ce setComputePipelineState:g_dring_ps[i]]; [ce setArgumentTable:g_dring_args];
-        [ce dispatchThreadgroups:grid[i] threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
-        if (i < 4) [ce barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageDispatch visibilityOptions:MTL4VisibilityOptionDevice];   // each kernel reads the last one's writes
-    }
+    gpk_encode_slot(ce, g_dring_args, pic, r, s);
     return k;
 }
 // Room for len bytes (g_dring_mu held): the oldest frames dropped until it fits, never one still being saved. Returns the offset, or -1 with the reason in *gap.
@@ -335,7 +355,7 @@ static int64_t dring_reserve(uint64_t len, const char **gap) {
 }
 // The ring's queue, once slot k's kernels have run: the frame's header and bits into the ring, or a gap; then the triggers waiting for it
 static void dring_land(int k) {
-    __typeof__(&g_dring_enc[0]) s = &g_dring_enc[k];
+    struct gpk_slot *s = &g_dring_enc[k];
     const uint8_t *base = s->buf.contents; uint32_t bits = ((const uint32_t *)(base + s->o_row))[s->h];
     const char *gap = NULL; uint64_t len = 0; int64_t off = -1;
     if (bits == DRING_GPK_BAD) gap = "the GPU could not compress it (gpk_c marked it bad)";
@@ -615,9 +635,8 @@ static int dring_init(const char *dir) {   // drec_on, once
     unsigned long long v = sd && *sd ? strtoull(sd, &end, 10) : 0;
     g_dring_seed = sd && *sd && !*end ? v : (uint64_t)time(NULL) * 0x9E3779B97F4A7C15ull ^ ((uint64_t)getpid() << 32) ^ now_ns();
     snprintf(g_drec_root, sizeof g_drec_root, "%s", dir);
-    g_dring_q = dispatch_queue_create("dm.record.ring", DISPATCH_QUEUE_SERIAL);
+    gpk_queues();
     g_dring_wq = dispatch_queue_create("dm.record.writer", DISPATCH_QUEUE_SERIAL);
-    g_dring_ls = [[MTLSharedEventListener alloc] initWithDispatchQueue:g_dring_q];
     if (g_dev) dring_gpu_start();   // else at the first present
     atexit(drec_exit);
     atomic_store(&g_drec, 1);
@@ -745,3 +764,261 @@ static void drec_commit(int k, uint64_t v) {
     if (g_dring) { [g_snap_ev notifyListener:g_dring_ls atValue:v block:^(id<MTLSharedEvent> ev, uint64_t value) { (void)ev; (void)value; dring_land(k); }]; return; }
     [g_snap_ev notifyListener:g_drec_ls atValue:v block:^(id<MTLSharedEvent> ev, uint64_t value) { (void)ev; (void)value; drec_write(k); }];
 }
+// ---------- Bursts compressed in memory (DM_BURST_MODE=gpk) ----------
+// A burst (DM_BURST, nvn_mtl.m dm_gfx_burst) saves the presents of its first DM_BURST_S seconds (default 5, whatever the frame rate: about 600 frames at 120 fps), or a
+// number of them that DM_CTL's "burst N" asks for. Each present's snapshot is compressed by gpk in snap_take's command buffer, as the ring's are, into one of DBURST_ENC
+// encoder slots; the ring's queue copies the bits into memory of their own, and a writer queue writes them to the burst's folder in present order. The present waits only
+// for the GPU: frames are held in memory while the folder (the NAS) takes them, so a burst is as long as asked at any frame rate and the game never waits for the disk.
+// The rules are the bursts' own, not the ring's: a present that finds every encoder slot busy waits for one (up to DBURST_WAIT_MS), since a burst is wanted whole; a
+// present with no snapshot, or one that would take the held frames past DM_BURST_MEM_GB (default 8), is a gap, written in frames.tsv with its reason.
+// A burst starts at the first present after the press and ends at the first present DM_BURST_S after that one, which is not in it. Files, in <DM_BURST>/burst-NNN/:
+// seg-NNNNN.gpk (the ring's segment format: tools/gpk/README.md in Nakawari, dm/gfx/tests/gpk.h), segments.tsv and frames.tsv as a ring clip's (frames numbered from 0
+// in the burst, gaps included, then the line that ends it), capture.json, and DONE last, once every file is flushed to the folder's disk. Nakawari's pack_bursts.py
+// decodes a burst to the PNG frames and burst.json that raw bursts become. Never with frame generation: a generated frame must never become a captured one.
+#define DBURST_ENC 4
+#define DBURST_WAIT_MS 100
+struct dburst_item { uint64_t game_frame, ns, len; const char *why; uint8_t *bytes; uint32_t w, h; int ll; };   // a present of a burst: its compressed frame, or a gap (why)
+struct dburst {
+    char dir[960]; int seq;
+    uint64_t want, dur_ns, t0, n;   // frames asked for (0: by time); the length; the first present's host time; presents numbered so far (g_dburst_mu)
+    struct dburst_item **it; uint64_t cap;   // present i's item once stored, until written (g_dburst_mu)
+    int ended, refs;   // no present joins any more; writer jobs queued (g_dburst_mu)
+    uint64_t next;   // the writer's next present to write (g_dburst_mu to read it[next])
+    long long unix_s; int waits; uint64_t wait_max_ns;   // presents that waited for an encoder slot, and the longest wait (g_dburst_mu)
+    // The writer's own (g_dburst_wq)
+    int fd, sll, frames, gaps, done; uint32_t sw, sh, w, h; long seg; uint64_t seg_frames, first_ns, last_ns; FILE *ftsv, *stsv; char failed[1200];
+};
+static int g_dburst = -1;   // -1 not read yet, 0 off (raw PPM bursts), 1 gpk bursts, 2 asked for but refused (frame generation on)
+static double g_dburst_s = 5, g_dburst_mem_gb = 8;
+static pthread_mutex_t g_dburst_mu = PTHREAD_MUTEX_INITIALIZER;
+static dispatch_queue_t g_dburst_wq;
+static struct gpk_slot g_dburst_enc[DBURST_ENC];
+static struct dburst_item g_dburst_lost = {.why = "no memory to note this present"};   // a present whose own note could not be made: still written, as a gap
+static struct dburst *g_dburst_cur;   // the burst presents join, NULL when none runs (g_dburst_mu)
+static _Atomic uint64_t g_dburst_held;   // bytes of compressed frames in memory, waiting for the writer
+static _Atomic int g_dburst_unwritten;   // presents of every burst not yet written (the front end's light)
+static int dburst_on(void) {   // DM_BURST with DM_BURST_MODE=gpk, read once: present snapshots stay on
+    if (g_dburst >= 0) return g_dburst == 1;
+    g_dburst = 0;
+    const char *dir = getenv("DM_BURST"), *m = getenv("DM_BURST_MODE");
+    if (!dir || !*dir || !m || strcmp(m, "gpk")) { if (m && *m && strcmp(m, "gpk") && strcmp(m, "ppm")) MLOG("[RED] DM_BURST_MODE=%s: ppm or gpk; bursts are raw PPM", m); return 0; }
+    if (fg_on()) { g_dburst = 2; MLOG("[RED] DM_BURST_MODE=gpk: no bursts, because frame generation is on (DM_FRAMEGEN): a generated frame must never become a captured one"); return 0; }
+    g_dburst_s = drec_num(getenv("DM_BURST_S"), 5, 0.05, 3600);
+    g_dburst_mem_gb = drec_num(getenv("DM_BURST_MEM_GB"), 8, 0.000001, 1024);
+    g_dburst_wq = dispatch_queue_create("dm.burst.writer", DISPATCH_QUEUE_SERIAL);
+    if (g_dev) dring_gpu_start(); else gpk_queues();   // else the pipelines at the first present
+    g_dburst = 1;
+    if (getenv("DM_BURST_FRAMES")) MLOG("DM_BURST_FRAMES is for raw bursts (DM_BURST_MODE=ppm); a gpk burst lasts DM_BURST_S");
+    MLOG("burst: gpk mode: a burst is the presents of %g s, compressed on the GPU and held in memory (up to %g GB) while %s takes them", g_dburst_s, g_dburst_mem_gb, dir);
+    return 1;
+}
+static void dburst_drain(struct dburst *b);
+static void dburst_kick(struct dburst *b) {   // g_dburst_mu held: a writer job for b
+    b->refs++;
+    dispatch_async(g_dburst_wq, ^{ dburst_drain(b); });
+}
+static void dburst_end(struct dburst *b, const char *why) {   // g_dburst_mu held
+    b->ended = 1; if (g_dburst_cur == b) g_dburst_cur = NULL;
+    MLOG("burst %d: %llu presents %s; %d waited for an encoder slot (the longest %.2f ms)", b->seq, (unsigned long long)b->n, why, b->waits, b->wait_max_ns / 1e6);
+    dburst_kick(b);
+}
+// A present at host time ns joins the running burst (g_dburst_mu held): its number in the burst, or NULL when none runs or the burst has just ended
+static struct dburst *dburst_join(uint64_t ns, uint64_t *idx) {
+    struct dburst *b = g_dburst_cur;
+    if (!b) return NULL;
+    if (!b->n) b->t0 = ns;
+#ifdef DBURST_BUG_LEN
+    if (!b->want && ns - b->t0 > b->dur_ns) { dburst_end(b, "taken: its length is up"); return NULL; }   // a deliberate bug for t_record: one present too many
+#else
+    if (!b->want && ns - b->t0 >= b->dur_ns) { dburst_end(b, "taken: its length is up"); return NULL; }
+#endif
+    if (b->n == b->cap) {
+        uint64_t nc = b->cap ? b->cap * 2 : 1024; struct dburst_item **ni = realloc(b->it, nc * sizeof *ni);
+        if (!ni) { dburst_end(b, "taken, then it ended early: no memory for its list of presents"); return NULL; }
+        memset(ni + b->cap, 0, (nc - b->cap) * sizeof *ni); b->it = ni; b->cap = nc;
+    }
+    *idx = b->n++; atomic_fetch_add(&g_dburst_unwritten, 1);
+    if (b->want && b->n == b->want) dburst_end(b, "taken: as many as asked");
+    return b;
+}
+static void dburst_put(struct dburst *b, uint64_t idx, struct dburst_item *it) {   // g_dburst_mu held: present idx stored (a frame or a gap) for the writer
+    b->it[idx] = it; dburst_kick(b);
+}
+static void dburst_gap_item(struct dburst *b, uint64_t idx, uint64_t game_frame, uint64_t ns, const char *why) {   // g_dburst_mu held
+    struct dburst_item *it = calloc(1, sizeof *it);
+    if (!it) { dburst_put(b, idx, &g_dburst_lost); return; }   // the writer waits for every present in order, so each gets an item
+    it->game_frame = game_frame; it->ns = ns; it->why = why;
+    dburst_put(b, idx, it);
+}
+// A present of a running burst that is not compressed (the presenting thread)
+static void dburst_gap(const char *why) {
+    if (g_dburst != 1) return;
+    pthread_mutex_lock(&g_dburst_mu);
+    uint64_t ns = g_drec_clock(), idx; struct dburst *b = dburst_join(ns, &idx);
+    if (b) dburst_gap_item(b, idx, atomic_load(&g_cur_frame), ns, why);
+    pthread_mutex_unlock(&g_dburst_mu);
+}
+// In snap_take's command buffer, as dring_frame: the shown crop compressed into a free slot for the running burst. Returns the slot, or -1 (no burst runs, or a gap)
+static int dburst_frame(id<MTL4ComputeCommandEncoder> ce, id<MTLTexture> raw, id<MTLTexture> pic, const int crop[4]) {
+    if (g_dburst != 1) return -1;
+    pthread_mutex_lock(&g_dburst_mu); int running = g_dburst_cur != NULL; pthread_mutex_unlock(&g_dburst_mu);
+    if (!running) return -1;
+    const char *why = gpk_unfit(raw, pic);
+    if (why) { dburst_gap(why); return -1; }
+    NSUInteger r[4]; present_crop_rect(raw, crop, r);
+    int k = -1; uint64_t w0 = now_ns(), waited = 0;
+    for (;;) {   // a burst is wanted whole: the present waits for the GPU to finish an earlier frame rather than lose this one
+        for (int i = 0; i < DBURST_ENC && k < 0; i++) if (!atomic_load_explicit(&g_dburst_enc[i].busy, memory_order_acquire)) k = i;
+        waited = now_ns() - w0;
+        if (k >= 0 || waited >= DBURST_WAIT_MS * 1000000ull) break;
+        usleep(200);
+    }
+    if (k < 0) { dburst_gap("the encoder was still busy with earlier frames after 100 ms (DBURST_WAIT_MS)"); return -1; }
+    struct gpk_slot *s = &g_dburst_enc[k];
+    if (!gpk_slot_fit(s, r[2], r[3], &why)) { dburst_gap(why); return -1; }
+    pthread_mutex_lock(&g_dburst_mu);
+    uint64_t ns = g_drec_clock(), idx; struct dburst *b = dburst_join(ns, &idx);
+    if (b && waited > 1000000) { b->waits++; if (waited > b->wait_max_ns) b->wait_max_ns = waited; }   // a millisecond or more counts as a wait
+    if (b) { s->burst = b; s->frame = idx; s->game_frame = atomic_load(&g_cur_frame); s->ns = ns; s->ll = atomic_load(&g_drec_ll); atomic_store_explicit(&s->busy, 1, memory_order_release); }
+    pthread_mutex_unlock(&g_dburst_mu);
+    if (!b) return -1;
+    gpk_encode_slot(ce, g_dburst_args, pic, r, s);
+    return k;
+}
+// The ring's queue, once slot k's kernels have run: the frame's header and bits copied into memory of its own, or a gap; the slot is free again
+static void dburst_land(int k) {
+    struct gpk_slot *s = &g_dburst_enc[k];
+    const uint8_t *base = s->buf.contents; uint32_t bits = ((const uint32_t *)(base + s->o_row))[s->h];
+    struct dburst_item *it = calloc(1, sizeof *it);
+    if (it) {
+        it->game_frame = s->game_frame; it->ns = s->ns; it->w = (uint32_t)s->w; it->h = (uint32_t)s->h; it->ll = s->ll;
+        uint64_t len = 16 + 4 * (((uint64_t)bits + 31) / 32);
+        if (bits == DRING_GPK_BAD) it->why = "the GPU could not compress it (gpk_c marked it bad)";
+        else if (atomic_load(&g_dburst_held) + len > (uint64_t)(g_dburst_mem_gb * 1e9)) it->why = "the frames held for the writer fill DM_BURST_MEM_GB";
+        else if (!(it->bytes = malloc(len))) it->why = "no memory for the frame";
+        else {
+            uint32_t hdr[4] = {DRING_GPK_MAGIC, (uint32_t)s->w, (uint32_t)s->h, bits};
+            memcpy(it->bytes, hdr, 16); memcpy(it->bytes + 16, base + s->o_words, len - 16);
+            it->len = len; atomic_fetch_add(&g_dburst_held, len);
+        }
+    }
+    pthread_mutex_lock(&g_dburst_mu);
+    dburst_put(s->burst, s->frame, it ? it : &g_dburst_lost);
+    atomic_store_explicit(&s->busy, 0, memory_order_release);
+    pthread_mutex_unlock(&g_dburst_mu);
+}
+static void dburst_commit(int k, uint64_t v) {
+    if (k < 0) return;
+    [g_snap_ev notifyListener:g_dring_ls atValue:v block:^(id<MTLSharedEvent> ev, uint64_t value) { (void)ev; (void)value; dburst_land(k); }];
+}
+// ----- Writing a burst (the writer, g_dburst_wq) -----
+static int dburst_close_fd(int fd) { int bad = fsync(fd) != 0; return close(fd) || bad; }   // flushed to the folder's disk first: DONE means the bytes are there
+static int dburst_fclose(FILE *f) { int bad = fflush(f) || fsync(fileno(f)); return fclose(f) || bad; }
+static void dburst_seg_close(struct dburst *b) {
+    if (b->fd < 0) return;
+    if (dburst_close_fd(b->fd) && !b->failed[0]) snprintf(b->failed, sizeof b->failed, "segment %ld could not be flushed and closed: %s", b->seg, strerror(errno));
+    b->fd = -1;
+    char p[1100], q[1100]; snprintf(p, sizeof p, "%s/seg-%05ld.part", b->dir, b->seg); snprintf(q, sizeof q, "%s/seg-%05ld.gpk", b->dir, b->seg);
+    if (rename(p, q) && !b->failed[0]) snprintf(b->failed, sizeof b->failed, "segment %ld could not be renamed from .part: %s", b->seg, strerror(errno));
+}
+static void dburst_write(struct dburst *b, uint64_t idx, struct dburst_item *it) {
+    if (!b->ftsv && !b->failed[0]) {
+        char p[1100];
+        snprintf(p, sizeof p, "%s/frames.tsv", b->dir); b->ftsv = fopen(p, "w");
+        snprintf(p, sizeof p, "%s/segments.tsv", b->dir); b->stsv = fopen(p, "w");
+        if (!b->ftsv || !b->stsv) snprintf(b->failed, sizeof b->failed, "its files could not be made in %s: %s", b->dir, strerror(errno));
+        else { fputs("frame\tgame_frame\tpresent_ns\tsegment\tindex\tgap\n", b->ftsv); fputs("segment\twidth\theight\tformat\trows\tfirst_frame\n", b->stsv); }
+    }
+    if (!b->frames && !b->gaps) b->first_ns = it->ns;
+    b->last_ns = it->ns;
+    const char *why = it->why ? it->why : b->failed[0] ? b->failed : NULL;
+    if (!why && (b->fd < 0 || it->w != b->sw || it->h != b->sh || it->ll != b->sll)) {
+        dburst_seg_close(b);
+        char p[1100]; snprintf(p, sizeof p, "%s/seg-%05ld.part", b->dir, ++b->seg);
+        b->fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (b->fd < 0) { snprintf(b->failed, sizeof b->failed, "segment %ld could not be made: %s", b->seg, strerror(errno)); why = b->failed; }
+        else {
+            b->sw = it->w; b->sh = it->h; b->sll = it->ll; b->seg_frames = 0;
+            if (!b->frames) { b->w = it->w; b->h = it->h; }
+            fprintf(b->stsv, "%ld\t%u\t%u\tgpk\t%s\t%llu\n", b->seg, it->w, it->h, it->ll ? "bottom_up" : "top_down", (unsigned long long)idx);
+        }
+    }
+    if (!why) {
+        const uint8_t *p = it->bytes; size_t left = it->len;
+        while (left) { ssize_t n = write(b->fd, p, left); if (n <= 0) { if (n < 0 && errno == EINTR) continue; break; } p += n; left -= (size_t)n; }
+        if (left) { snprintf(b->failed, sizeof b->failed, "a write to segment %ld failed: %s", b->seg, strerror(errno)); why = b->failed; }
+    }
+    if (why) { if (b->ftsv) fprintf(b->ftsv, "%llu\t%llu\t%llu\t\t\t%s%s\n", (unsigned long long)idx, (unsigned long long)it->game_frame, (unsigned long long)it->ns, it->why ? "" : "not written: ", why); b->gaps++; }
+    else {
+        fprintf(b->ftsv, "%llu\t%llu\t%llu\t%ld\t%llu\t\n", (unsigned long long)idx, (unsigned long long)it->game_frame, (unsigned long long)it->ns, b->seg, (unsigned long long)b->seg_frames);
+        b->seg_frames++; b->frames++;
+    }
+    if (it->bytes) { free(it->bytes); atomic_fetch_sub(&g_dburst_held, it->len); }
+    if (it != &g_dburst_lost) free(it);
+    atomic_fetch_sub(&g_dburst_unwritten, 1);
+}
+// Once its last present is written: the segment and lists flushed, capture.json, and DONE last, which whatever takes the burst waits for
+static void dburst_finish(struct dburst *b) {
+    b->done = 1;
+    dburst_seg_close(b);
+    if (b->ftsv) {
+        fprintf(b->ftsv, "%llu\t\t\t\t\t%s: %s\n", (unsigned long long)b->n, b->failed[0] ? "stopped" : "ended", b->failed[0] ? b->failed : "the burst is complete");
+        if (dburst_fclose(b->ftsv) && !b->failed[0]) snprintf(b->failed, sizeof b->failed, "frames.tsv could not be written whole");
+    }
+    if (b->stsv && dburst_fclose(b->stsv) && !b->failed[0]) snprintf(b->failed, sizeof b->failed, "segments.tsv could not be written whole");
+    b->ftsv = b->stsv = NULL;
+    char p[1100], q[1100]; snprintf(p, sizeof p, "%s/capture.json", b->dir);
+    const char *ft = getenv("DM_FPS_TARGET");
+    FILE *js = fopen(p, "w");
+    if (js) {
+        fprintf(js, "{\"version\": 1, \"mode\": \"burst\", \"format\": \"gpk\", \"game\": \"%s\", \"burst\": %d, \"started_unix\": %lld, ", DM_GAME_ID, b->seq, b->unix_s);
+        if (b->want) fprintf(js, "\"seconds\": null, \"frames_asked\": %llu, ", (unsigned long long)b->want); else fprintf(js, "\"seconds\": %g, \"frames_asked\": null, ", g_dburst_s);
+        fprintf(js, "\"presents\": %llu, \"frames\": %d, \"gaps\": %d, \"first_ns\": %llu, \"last_ns\": %llu, \"width\": %u, \"height\": %u, \"waits\": %d, \"wait_max_ms\": %.2f, "
+                    "\"fps_target\": \"%s\", \"profile_fps_target\": %d, \"profile_fps_max\": %d, \"framegen\": 0, \"present_ns_clock\": \"now_ns\", \"error\": ",
+                (unsigned long long)b->n, b->frames, b->gaps, (unsigned long long)b->first_ns, (unsigned long long)b->last_ns, b->w, b->h, b->waits, b->wait_max_ns / 1e6,
+                ft ? ft : "", DM_GAME_FPS_TARGET, DM_GAME_FPS_MAX);
+        if (b->failed[0]) fprintf(js, "\"%s\"}\n", b->failed); else fputs("null}\n", js);
+        if (dburst_fclose(js) && !b->failed[0]) snprintf(b->failed, sizeof b->failed, "capture.json could not be written");
+    } else if (!b->failed[0]) snprintf(b->failed, sizeof b->failed, "capture.json could not be made");
+    snprintf(p, sizeof p, "%s/DONE.tmp", b->dir); snprintf(q, sizeof q, "%s/DONE", b->dir);
+    FILE *d = fopen(p, "w"); int ok = d != NULL;
+    if (d) {
+        fprintf(d, "frames\t%d\ngaps\t%d\nwidth\t%u\nheight\t%u\nformat\tgpk\nend\t%s\n", b->frames, b->gaps, b->w, b->h, b->failed[0] ? b->failed : "complete");
+        ok = !dburst_fclose(d);
+    }
+    if (!ok || rename(p, q)) MLOG("[RED] burst %d: %s: cannot write DONE (%s)", b->seq, b->dir, strerror(errno));
+    MLOG("%sburst %d written: %d frames and %d gaps over %.2f s → %s%s%s", b->failed[0] ? "[RED] " : "", b->seq, b->frames, b->gaps, (b->last_ns - b->first_ns) / 1e9, b->dir,
+         b->failed[0] ? "; " : "", b->failed);
+    free(b->it); b->it = NULL;
+}
+// A writer job: every present stored so far written in order, then the burst finished once it has ended and nothing of it is left; freed after its last job
+static void dburst_drain(struct dburst *b) {
+    for (;;) {
+        pthread_mutex_lock(&g_dburst_mu);
+        struct dburst_item *it = !b->done && b->next < b->n ? b->it[b->next] : NULL; uint64_t idx = b->next;
+        int fin = !b->done && !it && b->ended && b->next == b->n;
+        if (it) { b->it[idx] = NULL; b->next++; }
+        pthread_mutex_unlock(&g_dburst_mu);
+        if (it) { dburst_write(b, idx, it); continue; }
+        if (fin) dburst_finish(b);
+        break;
+    }
+    pthread_mutex_lock(&g_dburst_mu); int last = --b->refs == 0 && b->done; pthread_mutex_unlock(&g_dburst_mu);
+    if (last) free(b);
+}
+// dm_gfx_burst's gpk side: a burst into dir, of `frames` presents or (0) of DM_BURST_S seconds, from the next present. 1 when started.
+static int dburst_start(const char *dir, int seq, int frames) {
+    struct dburst *b = calloc(1, sizeof *b);
+    if (!b) return 0;
+    snprintf(b->dir, sizeof b->dir, "%s", dir); b->seq = seq; b->want = frames > 0 ? (uint64_t)frames : 0; b->dur_ns = (uint64_t)(g_dburst_s * 1e9);
+    b->fd = -1; b->seg = -1; b->sll = -1; b->unix_s = (long long)time(NULL);
+    pthread_mutex_lock(&g_dburst_mu);
+    int busy = g_dburst_cur != NULL;
+    if (!busy) g_dburst_cur = b;
+    pthread_mutex_unlock(&g_dburst_mu);
+    if (busy) { free(b); return 0; }
+    if (b->want) MLOG("burst %d: the next %d presents, compressed in memory → %s", seq, frames, dir);
+    else MLOG("burst %d: the presents of the next %g s, compressed in memory → %s", seq, g_dburst_s, dir);
+    return 1;
+}
+static int dburst_running(void) { pthread_mutex_lock(&g_dburst_mu); int r = g_dburst_cur != NULL; pthread_mutex_unlock(&g_dburst_mu); return r; }
